@@ -13,7 +13,8 @@
         "isAscii": true
     },
     "RelaunchAnchor@RA@RA1-ChooseStrategy": {
-        "text": ["정밀", "농경"]
+        "text": ["정밀", "농경"],
+        "withoutDet": true
     },
     "RelaunchAnchor@RA@RA1-ConfirmSelection": {
         "ocrReplace": [[" ", ""]],
@@ -102,7 +103,8 @@
         "isAscii": true
     },
     "RelaunchAnchor@RA@RA4-ChooseStrategy": {
-        "text": ["경영", "기획"]
+        "text": ["경영", "기획"],
+        "withoutDet": false
     },
     "RelaunchAnchor@RA@RA4-Choose": {
         "text": ["오퍼레이터", "모집"],
