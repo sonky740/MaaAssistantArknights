@@ -12,6 +12,7 @@
 #include "Config/Roguelike/RoguelikeRecruitConfig.h"
 #include "Config/TaskData.h"
 #include "Controller/Controller.h"
+#include "MaaUtils/ScopeLeave.hpp"
 #include "Task/ProcessTask.h"
 #include "Utils/Logger.hpp"
 #include "Vision/RegionOCRer.h"
@@ -63,6 +64,16 @@ bool asst::RoguelikeBattleTaskPlugin::_run()
         return false;
     }
 
+    const bool unattended = ctrler()->unattended_active();
+    if (unattended) {
+        ctrler()->set_unattended_battle(true);
+    }
+    OnScopeLeave([&] {
+        if (unattended) {
+            ctrler()->set_unattended_battle(false);
+        }
+    });
+
     if (!update_deployment(true)) {
         Log.error("update deployment failed");
         return false;
@@ -77,6 +88,9 @@ bool asst::RoguelikeBattleTaskPlugin::_run()
         // 不在战斗场景，且已使用过了干员，说明已经打完了，就结束循环
         image = ctrler()->get_image();
         if (!do_once(image, image_prev) && !m_first_deploy) {
+            if (unattended && !need_exit()) {
+                ctrler()->mark_unattended_battle_ended();
+            }
             break;
         }
         image_prev = std::move(image);

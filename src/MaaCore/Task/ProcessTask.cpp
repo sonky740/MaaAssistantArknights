@@ -369,15 +369,13 @@ ProcessTask::NodeStatus ProcessTask::run_action(const HitDetail& hits) const
     const auto& task = hits.task_ptr;
     switch (task->action) {
     case ProcessTaskAction::ClickRect:
-        exec_click_task(task->specific_rect);
-        return NodeStatus::Success;
+        return exec_click_task(task->name, task->specific_rect);
     case ProcessTaskAction::ClickSelf: {
         Rect rect = hits.rect;
         if (const auto& res_move = task->rect_move; !res_move.empty()) {
             rect = rect.move(res_move);
         }
-        exec_click_task(rect);
-        return NodeStatus::Success;
+        return exec_click_task(task->name, rect);
     }
     case ProcessTaskAction::Input: {
         exec_input_task(task->input_text);
@@ -427,6 +425,21 @@ ProcessTask::NodeStatus ProcessTask::run_task(const HitDetail& hits, ActionGuard
         return NodeStatus::Runout;
     }
 
+    if (const auto controller = ctrler(); controller && controller->unattended_active()) {
+        if (task_name.ends_with("@Abandon") || task_name.ends_with("@AbandonConfirm") ||
+            task_name.find("ExitThenAbandon") != std::string::npos ||
+            task_name.find("RoguelikeBattleExitBegin") != std::string::npos ||
+            task_name.find("RoguelikeBattleAbandon") != std::string::npos ||
+            task_name.find("NormalBattleAbandon") != std::string::npos || task_name.ends_with("@RA4-Exit") ||
+            task_name.ends_with("@RA4-ExitSettleNow")) {
+            LogWarn << "Refusing unattended abandon" << task_name;
+            controller->block_unattended_input();
+            return NodeStatus::InternalError;
+        }
+        if (task->algorithm != AlgorithmType::JustReturn) {
+            controller->set_unattended_anchor(task_name);
+        }
+    }
     if (guard && !guard(*task, hits.rect, hits.image.get())) {
         Log.error("Action guard stopped task", task_name);
         return NodeStatus::InternalError;
@@ -614,9 +627,13 @@ json::value ProcessTask::basic_info() const
            json::object { { "first", json::array(m_begin_task_list) }, { "pre_task", m_pre_task_name } };
 }
 
-void ProcessTask::exec_click_task(const Rect& matched_rect) const
+ProcessTask::NodeStatus ProcessTask::exec_click_task(std::string_view name, const Rect& matched_rect) const
 {
+    if (m_click_handler) {
+        return m_click_handler(name, matched_rect) ? NodeStatus::Success : NodeStatus::InternalError;
+    }
     ctrler()->click(matched_rect);
+    return NodeStatus::Success;
 }
 
 void ProcessTask::exec_input_task(const std::string& text) const

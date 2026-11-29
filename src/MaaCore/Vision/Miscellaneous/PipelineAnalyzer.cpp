@@ -3,6 +3,8 @@
 #include <boost/regex.hpp>
 #include <utility>
 
+#include "Assistant.h"
+#include "Common/RecognitionEvidence.h"
 #include "Config/TaskData.h"
 #include "Status.h"
 #include "Utils/Logger.hpp"
@@ -13,6 +15,19 @@
 using namespace asst;
 
 PipelineAnalyzer::ResultOpt PipelineAnalyzer::analyze() const
+{
+    const auto id = m_inst ? m_inst->recognition_evidence().active_task.load() : 0;
+    if (!id) {
+        return analyze_candidates(nullptr);
+    }
+    std::vector<std::string> text;
+    auto result = analyze_candidates(&text);
+    const auto name = result && result->task_ptr->algorithm != AlgorithmType::JustReturn ? result->task_ptr->name : "";
+    m_inst->recognition_evidence().observe(id, m_image, name, std::move(text));
+    return result;
+}
+
+PipelineAnalyzer::ResultOpt PipelineAnalyzer::analyze_candidates(std::vector<std::string>* observed_text) const
 {
     for (const std::string& task_name : m_tasks_name) {
         const auto& task_ptr = Task.get(task_name);
@@ -38,7 +53,7 @@ PipelineAnalyzer::ResultOpt PipelineAnalyzer::analyze() const
             }
             break;
         case AlgorithmType::OcrDetect:
-            if (auto ocr_opt = ocr(task_ptr)) {
+            if (auto ocr_opt = ocr(task_ptr, observed_text)) {
                 Log.trace(__FUNCTION__, "| OcrDetect", task_ptr->name, *ocr_opt);
                 return Result { .task_ptr = task_ptr, .result = ocr_opt->front(), .rect = ocr_opt->front().rect };
             }
@@ -87,7 +102,8 @@ Matcher::ResultOpt PipelineAnalyzer::match(const std::shared_ptr<TaskInfo>& task
     return result_opt;
 }
 
-OCRer::ResultsVecOpt PipelineAnalyzer::ocr(const std::shared_ptr<TaskInfo>& task_ptr) const
+OCRer::ResultsVecOpt
+    PipelineAnalyzer::ocr(const std::shared_ptr<TaskInfo>& task_ptr, std::vector<std::string>* observed_text) const
 {
     const auto ocr_task_ptr = std::dynamic_pointer_cast<OcrTaskInfo>(task_ptr);
 
@@ -108,7 +124,7 @@ OCRer::ResultsVecOpt PipelineAnalyzer::ocr(const std::shared_ptr<TaskInfo>& task
             analyzer.set_roi(*cache_opt);
             analyzer.set_without_det(true);
         }
-        auto result_opt = analyzer.analyze();
+        auto result_opt = analyzer.analyze(observed_text);
         if (!result_opt) {
             return std::nullopt;
         }
@@ -120,7 +136,7 @@ OCRer::ResultsVecOpt PipelineAnalyzer::ocr(const std::shared_ptr<TaskInfo>& task
         if (use_cache && cache_opt) {
             analyzer.set_roi(*cache_opt);
         }
-        auto result_opt = analyzer.analyze();
+        auto result_opt = analyzer.analyze(observed_text);
         if (!result_opt) {
             return std::nullopt;
         }

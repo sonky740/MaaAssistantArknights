@@ -134,10 +134,20 @@ std::optional<std::string> asst::AdbController::call_command(
     asst::platform::single_page_buffer<char> sock_buffer;
 
     auto start_time = steady_clock::now();
-    std::unique_lock<std::mutex> callcmd_lock(m_callcmd_mutex);
+    std::unique_lock callcmd_lock(m_callcmd_mutex, std::defer_lock);
+    if (is_local_raw_exec_out(cmd)) {
+        if (!callcmd_lock.try_lock_until(start_time + milliseconds(timeout))) {
+            LogWarn << "RawExecOut timed out waiting for the command slot";
+            return std::nullopt;
+        }
+    }
+    else {
+        callcmd_lock.lock();
+    }
 
     std::optional<int> exit_res;
 
+    auto acquired_time = steady_clock::now();
     exit_res = m_platform_io->call_command(cmd, recv_by_socket, pipe_data, sock_data, timeout, start_time);
 
     if (!exit_res) {
@@ -146,16 +156,20 @@ std::optional<std::string> asst::AdbController::call_command(
     }
     const int exit_ret = exit_res.value();
 
+    const auto finish_time = steady_clock::now();
     callcmd_lock.unlock();
-
-    m_last_command_duration = duration_cast<milliseconds>(steady_clock::now() - start_time).count();
+    const auto command_duration = duration_cast<milliseconds>(finish_time - start_time).count();
+    if (command_duration >= 400 && cmd.find("screencap") != std::string::npos) {
+        LogInfo << "Slow capture command, queue ms:" << duration_cast<milliseconds>(acquired_time - start_time).count()
+                << "transport ms:" << duration_cast<milliseconds>(finish_time - acquired_time).count();
+    }
     Log.info(
         "Call `",
         cmd,
         "` ret",
         exit_ret,
         ", cost",
-        m_last_command_duration,
+        command_duration,
         "ms , stdout size:",
         pipe_data.size(),
         ", socket size:",
@@ -676,6 +690,31 @@ bool asst::AdbController::convert_lf(std::string& data)
     return true;
 }
 
+std::string asst::AdbController::local_raw_command(
+    const std::string& adb_path,
+    std::string_view address,
+    std::string_view png_template)
+{
+#ifdef __APPLE__
+    const auto port_pos = address.rfind(':');
+    if (port_pos != std::string_view::npos) {
+        const auto host = address.substr(0, port_pos);
+        const auto port = address.substr(port_pos + 1);
+        if ((host == "127.0.0.1" || host == "localhost" || host == "[::1]") && !port.empty() &&
+            port.find_first_not_of("0123456789") == std::string_view::npos && !adb_path.empty() &&
+            png_template == "[Adb] -s [AdbSerial] exec-out screencap -p") {
+            const auto quoted = utils::string_replace_all(adb_path, { { "'", "'\\''" } });
+            return "exec '" + quoted + "' -s '" + std::string(address) + "' exec-out screencap";
+        }
+    }
+#else
+    std::ignore = address;
+    std::ignore = adb_path;
+    std::ignore = png_template;
+#endif
+    return {};
+}
+
 bool asst::AdbController::screencap(cv::Mat& image_payload, bool allow_reconnect)
 {
     if (m_connection_expired) {
@@ -684,7 +723,7 @@ bool asst::AdbController::screencap(cv::Mat& image_payload, bool allow_reconnect
     }
 
     using namespace std::chrono;
-    DecodeFunc decode_raw = [&](const std::string& data) -> bool {
+    const auto decode_pixels = [&](const std::string& data, bool strict) -> bool {
         if (data.size() < 8) {
             return false;
         }
@@ -701,6 +740,15 @@ bool asst::AdbController::screencap(cv::Mat& image_payload, bool allow_reconnect
         // 显示方向旋转不影响判定
         const int norm_w = (std::max)(int(w), int(h));
         const int norm_h = (std::min)(int(w), int(h));
+        if (strict) {
+            // Unknown command output must not invalidate the connection or enter the touch coordinate mapping.
+            const auto pixel_bytes = 4ULL * m_width * m_height;
+            if (m_width <= 0 || m_height <= 0 || norm_w != m_width || norm_h != m_height || data.size() < 12 ||
+                (data.size() != pixel_bytes + 12 && data.size() != pixel_bytes + 16) ||
+                (data[8] != 1 && data[8] != 2) || data[9] || data[10] || data[11]) {
+                return false;
+            }
+        }
         if (norm_w != m_width || norm_h != m_height) {
             // 截图头与已知分辨率不符，通常为运行中模拟器分辨率被外部修改。
             // 分辨率变化后触控倍率等整套映射全部过期，原地修补无法覆盖所有层，
@@ -721,12 +769,19 @@ bool asst::AdbController::screencap(cv::Mat& image_payload, bool allow_reconnect
             return false;
         }
         const auto& br = *(temp.end<cv::Vec4b>() - 1);
-        if (br[3] != 255) { // only check alpha
+        if (br[3] != 255 && !(strict && data[8] == 2)) { // RGBX has no alpha channel
             return false;
         }
         cv::cvtColor(temp, temp, cv::COLOR_RGBA2BGR);
         image_payload = temp;
         return true;
+    };
+
+    const DecodeFunc decode_raw = [&](const std::string& data) {
+        return decode_pixels(data, false);
+    };
+    const DecodeFunc decode_exec_out = [&](const std::string& data) {
+        return decode_pixels(data, true);
     };
 
     DecodeFunc decode_raw_with_gzip = [&](const std::string& data) -> bool {
@@ -769,6 +824,26 @@ bool asst::AdbController::screencap(cv::Mat& image_payload, bool allow_reconnect
             all_methods_cost.emplace_back(AdbProperty::ScreencapMethod::RawByNc, "???");
         }
         clear_lf_info();
+
+        if (!m_adb.screencap_raw_exec_out.empty()) {
+            start_time = steady_clock::now();
+            const auto result = screencap(m_adb.screencap_raw_exec_out, decode_exec_out, false, false, 5000);
+            if (result == ScreencapResult::Success) {
+                const auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start_time);
+                if (elapsed < min_cost) {
+                    fastest_method = AdbProperty::ScreencapMethod::RawExecOut;
+                    m_inited = true;
+                    min_cost = elapsed;
+                }
+                all_methods_cost.emplace_back(
+                    AdbProperty::ScreencapMethod::RawExecOut,
+                    std::to_string(elapsed.count()));
+            }
+            else {
+                all_methods_cost.emplace_back(AdbProperty::ScreencapMethod::RawExecOut, "???");
+            }
+            clear_lf_info();
+        }
 
         start_time = steady_clock::now();
         if (screencap(m_adb.screencap_raw_with_gzip, decode_raw_with_gzip, allow_reconnect) ==
@@ -870,6 +945,7 @@ bool asst::AdbController::screencap(cv::Mat& image_payload, bool allow_reconnect
         static const std::unordered_map<AdbProperty::ScreencapMethod, std::string> MethodName = {
             { AdbProperty::ScreencapMethod::UnknownYet, "UnknownYet" },
             { AdbProperty::ScreencapMethod::RawByNc, "RawByNc" },
+            { AdbProperty::ScreencapMethod::RawExecOut, "RawExecOut" },
             { AdbProperty::ScreencapMethod::RawWithGzip, "RawWithGzip" },
             { AdbProperty::ScreencapMethod::Encode, "Encode" },
             { AdbProperty::ScreencapMethod::ModAvdExtras, "ModAvdExtras" },
@@ -907,6 +983,15 @@ bool asst::AdbController::screencap(cv::Mat& image_payload, bool allow_reconnect
         switch (m_adb.screencap_method) {
         case AdbProperty::ScreencapMethod::RawByNc:
             screencap_result = screencap(m_adb.screencap_raw_by_nc, decode_raw, allow_reconnect, true);
+            break;
+        case AdbProperty::ScreencapMethod::RawExecOut:
+            screencap_result = screencap(m_adb.screencap_raw_exec_out, decode_exec_out, false, false, 5000);
+            if (screencap_result != ScreencapResult::Success && !need_exit()) {
+                LogWarn << "RawExecOut failed, selecting another capture method";
+                m_adb.screencap_raw_exec_out.clear();
+                m_adb.screencap_method = AdbProperty::ScreencapMethod::UnknownYet;
+                return screencap(image_payload, allow_reconnect);
+            }
             break;
         case AdbProperty::ScreencapMethod::RawWithGzip:
             screencap_result = screencap(m_adb.screencap_raw_with_gzip, decode_raw_with_gzip, allow_reconnect);
@@ -1390,6 +1475,7 @@ bool asst::AdbController::connect(const std::string& adb_path, const std::string
     m_adb.press_esc = m_conn_ctx.replace_cmd(adb_cfg.press_esc);
     m_adb.screencap_raw_with_gzip = m_conn_ctx.replace_cmd(adb_cfg.screencap_raw_with_gzip);
     m_adb.screencap_encode = m_conn_ctx.replace_cmd(adb_cfg.screencap_encode);
+    m_adb.screencap_raw_exec_out = local_raw_command(adb_path, address, adb_cfg.screencap_encode);
     m_adb.start = m_conn_ctx.replace_cmd(adb_cfg.start);
     m_adb.stop = m_conn_ctx.replace_cmd(adb_cfg.stop);
     m_adb.back_to_home = m_conn_ctx.replace_cmd(adb_cfg.back_to_home);

@@ -3,6 +3,7 @@
 #include <sstream>
 
 #include "Assistant.h"
+#include "Controller/Controller.h"
 #include "Utils/Logger.hpp"
 
 asst::InstHelper::InstHelper(asst::Assistant* inst) :
@@ -22,7 +23,7 @@ std::shared_ptr<asst::Status> asst::InstHelper::status() const
 
 bool asst::InstHelper::need_exit() const
 {
-    return m_inst != nullptr && m_inst->need_exit();
+    return m_inst != nullptr && (m_inst->need_exit() || m_inst->ctrler()->unattended_blocked());
 }
 
 bool asst::InstHelper::sleep(unsigned millisecond) const

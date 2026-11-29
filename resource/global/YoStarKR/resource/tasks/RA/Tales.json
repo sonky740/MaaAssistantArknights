@@ -34,6 +34,41 @@
     "Tales@RA@PNS-Commence": {
         "text": ["연", "산", "시", "작"]
     },
+    "Tales@RA@PNS-SkipToCalc-CalcOrNextDay": {
+        "next": ["Tales@RA@PNS-FinishCalc", "Tales@RA@PNS-SkipToCalc-StartToday"],
+        "onErrorNext": ["Tales@RA@PNS-RecoverSettlement"]
+    },
+    "Tales@RA@PNS-SkipToCalc": {
+        "onErrorNext": ["Tales@RA@PNS-RecoverSettlement"]
+    },
+    "Tales@RA@PNS-SkipToCalc-StartToday": {
+        "onErrorNext": ["Tales@RA@PNS-RecoverSettlement"]
+    },
+    "Tales@RA@PNS-SkipToCalc-ConfirmToSkipDay": {
+        "onErrorNext": ["Tales@RA@PNS-RecoverSettlement"]
+    },
+    "Tales@RA@PNS-RecoverSettlement": {
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "fullMatch": true,
+        "ocrReplace": [[" ", ""]],
+        "text": ["생존주기완료"],
+        "roi": [525, 115, 230, 65],
+        "next": ["Tales@RA@PNS-RecoveredReachLimit", "Tales@RA@PNS-RecoveredBelowLimit"]
+    },
+    "Tales@RA@PNS-RecoveredReachLimit": {
+        "baseTask": "Tales@RA@PNS-ProsperityReachLimit",
+        "template": "Tales@RA@Max.png",
+        "cache": false,
+        "preDelay": 0
+    },
+    "Tales@RA@PNS-RecoveredBelowLimit": {
+        "baseTask": "Tales@RA@PNS-ProsperityBelowLimit",
+        "cache": false,
+        "preDelay": 0,
+        "fullMatch": true,
+        "text": ["탭하여계속하기"]
+    },
     "Tales@RA@ResourceGained": {
         "ocrReplace": [[" ", ""]],
         "text": ["탭하여", "계", "속"]

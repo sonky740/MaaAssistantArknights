@@ -15,7 +15,7 @@
 
 using namespace asst;
 
-OCRer::ResultsVecOpt OCRer::analyze() const
+OCRer::ResultsVecOpt OCRer::analyze(std::vector<std::string>* observed_text) const
 {
     if (m_roi.empty()) {
         return std::nullopt;
@@ -37,6 +37,10 @@ OCRer::ResultsVecOpt OCRer::analyze() const
             continue;
         }
 
+        if (observed_text && observed_text->size() < 16 && res.text.size() <= 1024 &&
+            std::ranges::find(*observed_text, res.text) == observed_text->end()) {
+            observed_text->push_back(res.text);
+        }
         postproc_rect_(res);
         postproc_trim_(res);
         postproc_replace_(res);

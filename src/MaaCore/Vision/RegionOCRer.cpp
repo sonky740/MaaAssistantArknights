@@ -4,7 +4,7 @@
 
 using namespace asst;
 
-RegionOCRer::ResultOpt RegionOCRer::analyze() const
+RegionOCRer::ResultOpt RegionOCRer::analyze(std::vector<std::string>* observed_text) const
 {
     if (m_roi.empty()) {
         return std::nullopt;
@@ -61,7 +61,7 @@ RegionOCRer::ResultOpt RegionOCRer::analyze() const
     config.without_det = true;
     ocr_analyzer.set_params(std::move(config));
 
-    auto result = ocr_analyzer.analyze();
+    auto result = ocr_analyzer.analyze(observed_text);
     if (!result) {
         return std::nullopt;
     }

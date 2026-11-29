@@ -128,6 +128,9 @@ extern "C"
     AsstAsyncCallId ASSTAPI AsstAsyncScreencap(AsstHandle handle, AsstBool block);
 
     AsstSize ASSTAPI AsstGetImage(AsstHandle handle, void* buff, AsstSize buff_size);
+    // UTF-8 JSON, a newline, and the JPEG of the last analyzed frame for this task.
+    // Returns zero when absent, or the required size if the buffer is too small.
+    AsstSize ASSTAPI AsstGetRecognitionEvidence(AsstHandle handle, AsstTaskId task_id, void* buff, AsstSize buff_size);
     AsstSize ASSTAPI AsstGetImageBgr(AsstHandle handle, void* buff, AsstSize buff_size);
     AsstSize ASSTAPI AsstGetUUID(AsstHandle handle, char* buff, AsstSize buff_size);
     AsstSize ASSTAPI AsstGetTasksList(AsstHandle handle, AsstTaskId* buff, AsstSize buff_size);

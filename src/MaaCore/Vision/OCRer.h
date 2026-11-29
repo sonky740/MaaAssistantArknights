@@ -18,7 +18,7 @@ public:
     using VisionHelper::VisionHelper;
     virtual ~OCRer() override = default;
 
-    ResultsVecOpt analyze() const;
+    ResultsVecOpt analyze(std::vector<std::string>* observed_text = nullptr) const;
 
     // FIXME: 老接口太难重构了，先弄个这玩意兼容下，后续慢慢全删掉
     const auto& get_result() const noexcept { return m_result; }

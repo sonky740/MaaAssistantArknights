@@ -1,0 +1,533 @@
+#include "Assistant.h"
+#include "AsstCaller.h"
+#include "Config/TaskData.h"
+#include "Config/TemplResource.h"
+#include "Controller/Controller.h"
+#include "Task/Interface/ReclamationTask.h"
+#include "Task/Interface/UnattendedProbeTask.h"
+#include "Task/ProcessTask.h"
+
+#include <iostream>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+#include <optional>
+
+namespace
+{
+struct UnexpectedInput
+{
+};
+
+class ReplayDevice final : public asst::ControllerAPI
+{
+public:
+    cv::Mat frame;
+    std::function<void()> before_capture;
+    int captures = 0;
+    bool allow_swipe = false;
+    int swipes = 0;
+    std::optional<asst::Rect> expected_click;
+    int clicks = 0;
+
+    bool screencap(cv::Mat& image, bool) override
+    {
+        ++captures;
+        if (before_capture) {
+            before_capture();
+        }
+        image = frame.clone();
+        return !image.empty();
+    }
+
+    bool click(const asst::Point& point) override
+    {
+        if (!expected_click || !expected_click->include(point)) {
+            throw UnexpectedInput {};
+        }
+        ++clicks;
+        return true;
+    }
+
+    bool connect(const std::string&, const std::string&, const std::string&) override { return false; }
+
+    bool inited() const noexcept override { return true; }
+
+    const std::string& get_uuid() const override { return m_uuid; }
+
+    size_t get_pipe_data_size() const noexcept override { return 0; }
+
+    size_t get_version() const noexcept override { return 0; }
+
+    bool start_game(const std::string&) override { return false; }
+
+    bool stop_game(const std::string&) override { return false; }
+
+    bool input(const std::string&) override { throw UnexpectedInput {}; }
+
+    bool swipe(const asst::Point&, const asst::Point&, int, asst::SwipeExtraDirection, double, double, bool) override
+    {
+        if (!allow_swipe) {
+            throw UnexpectedInput {};
+        }
+        ++swipes;
+        return true;
+    }
+
+    bool inject_input_event(const asst::InputEvent&) override { throw UnexpectedInput {}; }
+
+    bool press_esc() override { throw UnexpectedInput {}; }
+
+    asst::ControlFeat::Feat support_features() const noexcept override { return {}; }
+
+    std::pair<int, int> get_screen_res() const noexcept override { return { 1280, 720 }; }
+
+private:
+    const std::string m_uuid = "offline";
+};
+
+cv::Mat read_frame(const char* path)
+{
+    auto frame = cv::imread(path);
+    if (frame.empty() || frame.cols * 9 != frame.rows * 16) {
+        return {};
+    }
+    cv::resize(frame, frame, { 1280, 720 }, 0, 0, cv::INTER_AREA);
+    return frame;
+}
+
+bool synthetic_route(asst::Assistant& assistant, ReplayDevice& device, const char* atlas_path)
+{
+    const auto atlas = cv::imread(atlas_path);
+    if (atlas.size() != cv::Size(300, 384)) {
+        return false;
+    }
+    auto controller = assistant.ctrler();
+    asst::ProcessTask task(nullptr, &assistant, "unattended-synthetic");
+    asst::ProcessTask::ActionGuard guard;
+    task.set_retry_times(0);
+    device.frame = cv::Mat(720, 1280, CV_8UC3, cv::Scalar::all(28));
+    auto blank = [&] {
+        device.frame.setTo(cv::Scalar::all(28));
+    };
+    auto label = [&](int row, int x, int y, int width) {
+        atlas(cv::Rect(0, row * 48, width, 48)).copyTo(device.frame(cv::Rect(x, y, width, 48)));
+    };
+    auto button = [&](std::string name, int x, int y) {
+        const auto& image = asst::TemplResource::get_instance().get_templ(name);
+        image.copyTo(device.frame(cv::Rect(cv::Point(x, y), image.size())));
+    };
+    auto step = [&](const char* from, const char* expected, std::optional<asst::Rect> target) {
+        device.expected_click = target;
+        const auto before = device.clicks;
+        const auto [status, hit] = task.find_and_run_task(asst::Task.get(from)->next, guard);
+        std::cout << "ROUTE " << from << " => " << (hit ? hit->name : "unknown") << std::endl;
+        return status == asst::ProcessTask::NodeStatus::Success && hit && hit->name == expected &&
+               !controller->unattended_blocked() && device.clicks == before + target.has_value();
+    };
+    controller->set_unattended_task(11);
+    button("CloseAnno.png", 1185, 50);
+    controller->set_unattended_anchor("UnattendedPopupClose");
+    if (controller->click(asst::Rect(1185, 50, 20, 20)) || !controller->unattended_blocked()) {
+        return false;
+    }
+    blank();
+    controller->set_unattended_task(12);
+    button("Default/Terminal.png", 900, 120);
+    if (!step("UnattendedRA4Entry", "UnattendedRA4Home", asst::Rect(800, 50, 420, 310))) {
+        return false;
+    }
+    blank();
+    label(0, 620, 413, 200);
+    if (!step("UnattendedRA4Home", "UnattendedReclamationMode", asst::Rect(610, 400, 215, 65))) {
+        return false;
+    }
+    blank();
+    label(1, 580, 240, 210);
+    if (!step("UnattendedReclamationMode", "UnattendedRA4Select", asst::Rect(570, 230, 225, 65))) {
+        return false;
+    }
+    blank();
+    label(2, 810, 491, 260);
+    if (!step("UnattendedRA4Select", "UnattendedRA4Enter", asst::Rect(800, 481, 280, 65))) {
+        return false;
+    }
+    blank();
+    label(3, 440, 252, 120);
+    if (!step("UnattendedRA4Enter", "UnattendedRA4MapCard", asst::Rect(430, 240, 150, 65))) {
+        return false;
+    }
+    blank();
+    label(4, 1060, 593, 140);
+    if (!step("UnattendedRA4MapCard", "UnattendedRA4Open", asst::Rect(1050, 590, 155, 58))) {
+        return false;
+    }
+    blank();
+    label(6, 595, 660, 120);
+    device.expected_click = asst::Rect(590, 650, 140, 64);
+    controller->set_unattended_anchor("RelaunchAnchor@RA@RA4-FinishConstruction");
+    if (!controller->click(asst::Rect(600, 670, 60, 20))) {
+        return false;
+    }
+    blank();
+    label(4, 1060, 593, 140);
+    if (!step("UnattendedRA4MapCard", "UnattendedRA4Open", asst::Rect(1050, 590, 155, 58))) {
+        return false;
+    }
+    controller->set_unattended_task(13);
+    device.expected_click.reset();
+    controller->set_unattended_anchor("UnattendedRA4Open");
+    if (controller->click(asst::Rect(1060, 610, 40, 15)) || !controller->unattended_blocked()) {
+        return false;
+    }
+    controller->set_unattended_task(14);
+    blank();
+    label(3, 440, 252, 120);
+    if (!step("UnattendedRA4Enter", "UnattendedRA4MapCard", asst::Rect(430, 240, 150, 65))) {
+        return false;
+    }
+    blank();
+    label(4, 1060, 593, 140);
+    label(5, 970, 145, 160);
+    device.expected_click.reset();
+    controller->set_unattended_anchor("UnattendedRA4Open");
+    if (controller->click(asst::Rect(1060, 610, 40, 15)) || !controller->unattended_blocked()) {
+        return false;
+    }
+    controller->set_unattended_task(15);
+    blank();
+    button("Roguelike@ExitThenAbandon.png", 21, 9);
+    controller->set_unattended_anchor("Mizuki@Roguelike@MissionCompletedFlag");
+    if (controller->click(asst::Rect(630, 630, 1, 1)) || !controller->unattended_blocked()) {
+        return false;
+    }
+    controller->set_unattended_task(16);
+    controller->mark_unattended_battle_ended();
+    controller->set_unattended_anchor("Mizuki@Roguelike@MissionCompletedFlag");
+    if (controller->click(asst::Rect(630, 630, 1, 1)) || !controller->unattended_blocked()) {
+        return false;
+    }
+    controller->set_unattended_task(17);
+    controller->mark_unattended_battle_ended();
+    controller->set_unattended_anchor("Mizuki@Roguelike@MissionCompletedFlag");
+    label(7, 480, 335, 250);
+    if (!step("Mizuki@Roguelike@MissionCompletedFlag", "Mizuki@Roguelike@ClickToDrops", asst::Rect(625, 625, 12, 12))) {
+        return false;
+    }
+    blank();
+    button("Mizuki@Roguelike@GetDropLeave.png", 950, 248);
+    button("Mizuki@Roguelike@GetDrop1.png", 34, 500);
+    if (!step("UnattendedMizukiEntry", "UnattendedMizukiRewards", std::nullopt) ||
+        !step("UnattendedMizukiRewards", "Mizuki@Roguelike@GetDrop1", asst::Rect(24, 490, 250, 140))) {
+        return false;
+    }
+    device.expected_click.reset();
+    controller->set_unattended_task(0);
+    return true;
+}
+
+bool settlement_queue(asst::Assistant& assistant, ReplayDevice& device, const char* atlas_path, bool unattended)
+{
+    const auto atlas = cv::imread(atlas_path);
+    if (atlas.size() != cv::Size(300, 384)) {
+        return false;
+    }
+    const auto params = unattended ? R"({"theme":"RelaunchAnchor","mode":48,"unattended":true,"client_type":"YoStarKR"})"
+                                   : R"({"theme":"RelaunchAnchor","mode":48,"client_type":"YoStarKR"})";
+    const int ra = AsstAppendTask(&assistant, "Reclamation", params);
+    const int later = AsstAppendTask(&assistant, "Reclamation", R"({"theme":"RelaunchAnchor","mode":16})");
+    constexpr auto request = R"({"stop_after_settlement":true})";
+    if (!ra || !later || AsstSetTaskParams(&assistant, ra, request)) {
+        return false;
+    }
+    auto task = std::dynamic_pointer_cast<asst::ReclamationTask>(assistant.m_tasks_list.front().second);
+    auto spare = std::dynamic_pointer_cast<asst::ReclamationTask>(assistant.m_tasks_list.back().second);
+    const std::string open = unattended ? "UnattendedRA4Open" : "RelaunchAnchor@RA@RA4-OpenConstruction";
+    const std::string finish = "RelaunchAnchor@RA@RA4-FinishConstruction";
+    auto& steps = *task->m_reclamation_task_ptr;
+    steps.set_retry_times(0).set_ignore_error(false);
+    steps.set_tasks({ open }).set_task_delay(0);
+    steps.override_next(open, { finish });
+    steps.override_next(finish, { open });
+    spare->m_reclamation_task_ptr->set_tasks({ "Stop" });
+    const auto before = device.clicks;
+    bool requested = false;
+    device.before_capture = [&] {
+        device.frame = cv::Mat(720, 1280, CV_8UC3, cv::Scalar::all(28));
+        const auto label = [&](int row, int x, int y, int width) {
+            atlas(cv::Rect(0, row * 48, width, 48)).copyTo(device.frame(cv::Rect(x, y, width, 48)));
+        };
+        if (device.clicks == before + 1) {
+            if (!requested) {
+                requested = !AsstSetTaskParams(&assistant, later, request) && AsstSetTaskParams(&assistant, ra, request);
+            }
+            label(6, 595, 660, 120);
+            device.expected_click = asst::Rect(590, 650, 140, 64);
+        }
+        else {
+            label(3, 990, 180, 120);
+            label(4, 1060, 593, 140);
+            device.expected_click = asst::Rect(1050, 590, 155, 58);
+        }
+    };
+    const bool started = AsstStart(&assistant);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (AsstRunning(&assistant)) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            AsstStop(&assistant);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    device.before_capture = {};
+    device.expected_click.reset();
+    return started && requested && task->settlement_confirmed() && !spare->m_running && device.clicks == before + 2;
+}
+
+bool evidence_replay(asst::Assistant& assistant, ReplayDevice& device, const char* atlas_path)
+{
+    auto atlas = cv::imread(atlas_path);
+    if (atlas.empty()) {
+        return false;
+    }
+    auto run = [&](int row) {
+        device.frame = cv::Mat(720, 1280, CV_8UC3, cv::Scalar::all(28));
+        atlas(cv::Rect(0, row * 48, 260, 48)).copyTo(device.frame(cv::Rect(620, 413, 260, 48)));
+        const auto id = AsstAppendTask(&assistant, "UnattendedProbe", R"({"probe":"RA4","client_type":"YoStarKR"})");
+        if (!id || !AsstStart(&assistant)) {
+            return 0;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (AsstRunning(&assistant)) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                return 0;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return id;
+    };
+    auto disabled = run(0);
+    if (!disabled || AsstGetRecognitionEvidence(&assistant, disabled, nullptr, 0) != 0 ||
+        !AsstSetInstanceOption(&assistant, 1001, "1")) {
+        return false;
+    }
+    const auto matched = run(0);
+    const auto missed = run(7);
+    if (!matched || !missed || !AsstStop(&assistant)) {
+        return false;
+    }
+    const auto before = device.captures;
+    for (auto id : { matched, missed }) {
+        unsigned char untouched = 77;
+        const auto size = AsstGetRecognitionEvidence(&assistant, id, &untouched, 1);
+        if (size < 256 || size > 2 * 1024 * 1024 || untouched != 77) {
+            return false;
+        }
+        std::vector<unsigned char> packet(size);
+        if (AsstGetRecognitionEvidence(&assistant, id, packet.data(), packet.size()) != size) {
+            return false;
+        }
+        const auto separator = std::find(packet.begin(), packet.end(), '\n');
+        if (separator == packet.end()) {
+            return false;
+        }
+        const auto header = json::parse(std::string(packet.begin(), separator));
+        const auto frame = cv::imdecode(std::vector<unsigned char>(separator + 1, packet.end()), cv::IMREAD_COLOR);
+        if (!header || header->get("taskID", 0) != id || header->get("ocr", json::array()).empty() ||
+            header->get("matched", "") != (id == matched ? "UnattendedReclamationMode" : "") ||
+            frame.size() != cv::Size(1280, 720)) {
+            return false;
+        }
+        const auto label = frame(cv::Rect(620, 413, 260, 48));
+        if (cv::norm(label, atlas(cv::Rect(0, (id == matched ? 0 : 7) * 48, 260, 48)), cv::NORM_L1) /
+                (label.total() * label.channels()) >
+            3) {
+            return false;
+        }
+    }
+    return before == device.captures && AsstGetRecognitionEvidence(&assistant, disabled, nullptr, 0) == 0;
+}
+
+}
+
+int main(int argc, char** argv)
+{
+    if (argc < 7 || (argc - 4) % 3 != 0 || !AsstSetUserDir(argv[1]) || !AsstLoadResource(argv[2]) ||
+        !AsstLoadResource(argv[3])) {
+        return 2;
+    }
+    asst::Assistant assistant;
+    auto device = std::make_shared<ReplayDevice>();
+    assistant.ctrler()->m_controller = device;
+    assistant.ctrler()->m_scale_proxy =
+        std::make_shared<asst::ControlScaleProxy>(device, asst::ControllerType::Adb, nullptr);
+    if (assistant.append_task("UnattendedProbe", R"({"probe":"Mizuki","client_type":"YoStarEN"})") ||
+        assistant.append_task("UnattendedProbe", R"({"probe":"Tales","client_type":"YoStarKR"})") ||
+        assistant.append_task(
+            "Reclamation",
+            R"({"unattended":true,"theme":"Tales","mode":0,"client_type":"YoStarKR"})") ||
+        assistant.append_task("StartUp", R"({"unattended":true,"client_type":"YoStarKR","account_name":"test"})")) {
+        return 1;
+    }
+    device->frame = cv::Mat::zeros(720, 1280, CV_8UC3);
+    assistant.ctrler()->set_unattended_task(8);
+    assistant.ctrler()->set_unattended_anchor("UnattendedTitle");
+    if (assistant.ctrler()->click(asst::Point(120, 180)) || !assistant.ctrler()->unattended_blocked()) {
+        return 1;
+    }
+    assistant.ctrler()->set_unattended_task(0);
+    asst::ProcessTask process(nullptr, &assistant, "unattended-replay");
+    asst::ProcessTask::ActionGuard guard;
+    for (const auto* name : { "Mizuki@Roguelike@ExitThenAbandon",
+                              "NormalBattleAbandon",
+                              "RoguelikeBattleExitBegin",
+                              "RelaunchAnchor@RA@RA4-Exit",
+                              "RelaunchAnchor@RA@RA4-ExitSettleNow" }) {
+        assistant.ctrler()->set_unattended_task(5);
+        asst::ProcessTask::HitDetail hit;
+        hit.task_ptr = asst::Task.get(name);
+        if (!hit.task_ptr || process.run_task(hit, guard) != asst::ProcessTask::NodeStatus::InternalError ||
+            !assistant.ctrler()->unattended_blocked()) {
+            return 1;
+        }
+    }
+    assistant.ctrler()->set_unattended_task(0);
+    bool all_ok = true;
+    for (int i = 4; i < argc; i += 3) {
+        if (std::string_view(argv[i]) == "RA4Queue") {
+            const bool success = settlement_queue(assistant, *device, argv[i + 2], false) &&
+                                 settlement_queue(assistant, *device, argv[i + 2], true);
+            std::cout << "PROBE RA4Queue => " << (success ? "matched" : "failed") << std::endl;
+            all_ok &= success;
+            continue;
+        }
+        if (std::string_view(argv[i]) == "Evidence") {
+            const bool success = evidence_replay(assistant, *device, argv[i + 2]);
+            std::cout << "PROBE Evidence => " << (success ? "matched" : "failed") << std::endl;
+            all_ok &= success;
+            continue;
+        }
+        if (std::string_view(argv[i]) == "Synthetic") {
+            const bool success = synthetic_route(assistant, *device, argv[i + 2]);
+            std::cout << "PROBE Synthetic => " << (success ? "matched" : "failed") << std::endl;
+            all_ok &= success;
+            continue;
+        }
+        device->frame = read_frame(argv[i + 2]);
+        if (device->frame.empty()) {
+            return 2;
+        }
+        const std::string probe = argv[i];
+        if (probe == "TalesRecoveryFlow") {
+            asst::ReclamationTask ra(nullptr, &assistant);
+            auto& steps = *ra.m_reclamation_task_ptr;
+            const auto ready = device->frame.clone();
+            const auto before = device->clicks;
+            const bool expected = std::string_view(argv[i + 1]) == "matched";
+            int captures = 0;
+            device->before_capture = [&] {
+                ++captures;
+                device->frame = captures <= 21 ? cv::Mat::zeros(720, 1280, CV_8UC3) : ready;
+            };
+            device->expected_click = asst::Rect(506, 609, 272, 111);
+            steps.set_tasks({ "Tales@RA@PNS-SkipToCalc-CalcOrNextDay" }).set_task_delay(0);
+            steps.override_next("Tales@RA@PNS-RecoveredBelowLimit", {});
+            const bool success = steps.run();
+            device->before_capture = {};
+            device->expected_click.reset();
+            std::cout << "PROBE TalesRecoveryFlow => " << (success ? "matched" : "unknown")
+                      << " frames " << captures << " inputs " << device->clicks - before << std::endl;
+            all_ok &= success == expected && (expected ? captures >= 23 && device->clicks == before + 1
+                                                        : captures == 42 && device->clicks == before);
+            continue;
+        }
+        if (probe == "RA4Return" || probe == "TalesRecoveryTitle" || probe == "TalesRecoveryContinue") {
+            asst::ReclamationTask ra(nullptr, &assistant);
+            const auto before = device->clicks;
+            std::string outcome;
+            if (probe == "RA4Return") {
+                outcome = ra.confirm_settlement() ? "matched" : "unknown";
+                all_ok &= before == device->clicks;
+            }
+            else if (probe == "TalesRecoveryTitle") {
+                auto hit = process.find_first({ "Tales@RA@PNS-RecoverSettlement" });
+                outcome = hit.task_ptr ? "matched" : "unknown";
+                all_ok &= before == device->clicks;
+            }
+            else {
+                auto& steps = *ra.m_reclamation_task_ptr;
+                steps.set_retry_times(0);
+                device->expected_click = asst::Rect(506, 609, 272, 111);
+                const auto [status, hit] = steps.find_and_run_task({ "Tales@RA@PNS-RecoveredBelowLimit" }, guard);
+                outcome = !hit ? "unknown" : status == asst::ProcessTask::NodeStatus::Success ? "matched" : "blocked";
+                all_ok &= device->clicks - before == (outcome == "matched");
+                device->expected_click.reset();
+            }
+            std::cout << "PROBE " << probe << " => " << outcome << std::endl;
+            all_ok &= outcome == argv[i + 1];
+            continue;
+        }
+        if (probe == "PopupClose") {
+            auto controller = assistant.ctrler();
+            controller->set_unattended_task(20);
+            process.set_retry_times(0);
+            const auto before = device->clicks;
+            const bool expected = std::string_view(argv[i + 1]) == "matched";
+            if (expected) {
+                device->expected_click = asst::Rect(1100, 12, 180, 175);
+            }
+            const auto [status, task] = process.find_and_run_task({ "UnattendedPopupClose" }, guard);
+            const bool clicked = status == asst::ProcessTask::NodeStatus::Success && device->clicks == before + 1;
+            std::cout << "PROBE PopupClose => " << (clicked ? "matched" : "blocked") << std::endl;
+            all_ok &= expected == clicked;
+            if (expected) {
+                const auto hit = process.find_first({ "UnattendedPopupClose" });
+                device->expected_click = hit.rect;
+                all_ok &= controller->click(asst::Rect(900, 375, 20, 20)) && device->clicks == before + 2;
+            }
+            device->expected_click.reset();
+            controller->set_unattended_task(0);
+            continue;
+        }
+        if (probe == "BattleInput") {
+            auto controller = assistant.ctrler();
+            controller->set_unattended_task(6);
+            controller->set_unattended_anchor("UnattendedTitle");
+            controller->set_unattended_battle(true);
+            const int before = device->swipes;
+            const bool expected = std::string_view(argv[i + 1]) == "matched";
+            device->allow_swipe = expected;
+            const bool swiped = controller->swipe(asst::Point(400, 350), asst::Point(500, 350));
+            device->allow_swipe = false;
+            all_ok &= swiped == expected && device->swipes == before + expected;
+            std::cout << "PROBE BattleInput => " << (swiped ? "matched" : "blocked") << '\n';
+            controller->set_unattended_task(0);
+            continue;
+        }
+        std::string matched;
+        asst::UnattendedProbeTask task(
+            [&](asst::AsstMsg msg, const json::value& detail, void*) {
+                if (msg == asst::AsstMsg::SubTaskExtraInfo) {
+                    matched = detail.get("details", "screen", "");
+                    if (detail.get("what", "") == "UnattendedBlocked") {
+                        matched = "blocked";
+                    }
+                }
+            },
+            &assistant);
+        if (!task.set_params(json::object { { "client_type", "YoStarKR" }, { "probe", probe } })) {
+            return 2;
+        }
+        const bool success = task.run();
+        std::string outcome = success ? "matched" : matched == "blocked" ? "blocked" : "unknown";
+        std::cout << "PROBE " << probe << " => " << outcome << " " << matched << '\n';
+        all_ok &= outcome == argv[i + 1];
+        if (outcome == "blocked") {
+            assistant.ctrler()->set_unattended_task(3);
+            assistant.ctrler()->set_unattended_anchor("RoguelikeAuthenticationFailed");
+            if (assistant.ctrler()->click(asst::Point(1100, 560)) || !assistant.ctrler()->unattended_blocked()) {
+                return 1;
+            }
+            assistant.ctrler()->set_unattended_task(0);
+        }
+    }
+    return all_ok ? 0 : 1;
+}

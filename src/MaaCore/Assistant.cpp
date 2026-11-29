@@ -6,11 +6,13 @@
 #include <ranges>
 #include <string_view>
 
+#include "Common/RecognitionEvidence.h"
 #include "Config/GeneralConfig.h"
 #include "Config/GpuDeviceSelector.h"
 #include "Config/Miscellaneous/OcrPack.h"
 #include "Config/OnnxSessions.h"
 #include "Config/ResourceLoader.h"
+#include "Config/TaskData.h"
 #include "Controller/Controller.h"
 #include "Status.h"
 #include "Task/Interface/AwardTask.h"
@@ -31,6 +33,7 @@
 #include "Task/Interface/SingleStepTask.h"
 #include "Task/Interface/StartUpTask.h"
 #include "Task/Interface/SwitchThemeTask.h"
+#include "Task/Interface/UnattendedProbeTask.h"
 #include "Task/Interface/VideoRecognitionTask.h"
 #include "Utils/Logger.hpp"
 #ifdef ASST_DEBUG
@@ -127,6 +130,7 @@ Assistant::Assistant(ApiCallback callback, void* callback_arg) :
     LogTraceFunction;
 
     m_status = std::make_shared<Status>();
+    m_recognition_evidence = std::make_unique<RecognitionEvidence>();
     m_ctrler = std::make_shared<Controller>(append_callback_for_inst, this);
 
     m_msg_thread = std::thread(&Assistant::msg_proc, this);
@@ -176,6 +180,12 @@ bool asst::Assistant::set_instance_option(InstanceOptionKey key, const std::stri
 {
     Log.info(__FUNCTION__, "| key", static_cast<int>(key), "value", value);
     switch (key) {
+    case InstanceOptionKey::LocalRecognitionEvidence:
+        if (value != "1" && value != "0") {
+            return false;
+        }
+        m_recognition_evidence->enabled = value == "1";
+        return true;
     case InstanceOptionKey::TouchMode:
         if (constexpr std::string_view Adb = "adb"; value == Adb) {
             m_ctrler->set_touch_mode(TouchMode::Adb);
@@ -353,6 +363,7 @@ asst::Assistant::TaskId asst::Assistant::append_task(const std::string& type, co
     ASST_ASSISTANT_APPEND_TASK_FROM_STRING_IF_BRANCH(ReclamationTask)
     ASST_ASSISTANT_APPEND_TASK_FROM_STRING_IF_BRANCH(SwitchThemeTask)
     ASST_ASSISTANT_APPEND_TASK_FROM_STRING_IF_BRANCH(CustomTask)
+    ASST_ASSISTANT_APPEND_TASK_FROM_STRING_IF_BRANCH(UnattendedProbeTask)
 #ifdef ASST_DEBUG
     ASST_ASSISTANT_APPEND_TASK_FROM_STRING_IF_BRANCH(DebugTask)
 #endif
@@ -367,6 +378,13 @@ asst::Assistant::TaskId asst::Assistant::append_task(const std::string& type, co
     auto& json = ret.value();
     ptr->set_enable(json.get("enable", true));
 
+    ptr->unattended = json.get("unattended", false);
+    if (ptr->unattended &&
+        (json.get("client_type", std::string()) != "YoStarKR" || !Task.is_explicit_task("UnattendedProtectedScreen") ||
+         !(type == StartUpTask::TaskType || type == ReclamationTask::TaskType || type == RoguelikeTask::TaskType))) {
+        LogError << "Unsupported unattended task" << type;
+        return 0;
+    }
     bool params_ret = ptr->set_params(json);
     if (!params_ret) {
         Log.error(__FUNCTION__, "| invalid params:", params);
@@ -401,6 +419,14 @@ bool asst::Assistant::set_task_params(TaskId task_id, const std::string& params)
     for (auto&& [id, ptr] : m_tasks_list) {
         if (id != task_id) {
             continue;
+        }
+        const auto ra = std::dynamic_pointer_cast<ReclamationTask>(ptr);
+        if (json.contains("stop_after_settlement")) {
+            return !m_thread_idle && m_tasks_list.front().first == task_id && ra && json.as_object().size() == 1 &&
+                   json.get("stop_after_settlement", false) && ra->request_settlement_stop();
+        }
+        if (ptr->unattended || json.get("unattended", false) || (ra && ra->settlement_stop().requested())) {
+            return false;
         }
         bool enable = json.get("enable", true);
         ptr->set_enable(enable);
@@ -597,7 +623,9 @@ void Assistant::working_proc()
                 { "taskchain", std::string(task_ptr->get_task_chain()) },
                 { "taskid", id },
             };
+            m_recognition_evidence->active_task = m_recognition_evidence->enabled ? id : 0;
             append_callback(AsstMsg::TaskChainStart, callback_json);
+            m_ctrler->set_unattended_task(task_ptr->unattended ? id : 0);
 
             bool ret = false;
             TaskExceptionKind exception_kind = TaskExceptionKind::None;
@@ -652,6 +680,15 @@ void Assistant::working_proc()
                 best_effort([&] { Log.error("Unknown exception in task thread"); });
             }
 
+            m_recognition_evidence->active_task = 0;
+            if (m_ctrler->unattended_blocked()) {
+                ret = false;
+                auto blocked = callback_json;
+                blocked["what"] = "UnattendedBlocked";
+                append_callback(AsstMsg::SubTaskExtraInfo, blocked);
+            }
+            m_ctrler->set_unattended_task(0);
+
             const auto save_fail_img = [&]() {
                 if (task_ptr == nullptr) {
                     return;
@@ -660,10 +697,22 @@ void Assistant::working_proc()
             };
 
             lock.lock();
-            if (!m_tasks_list.empty()) {
+            const auto ra = std::dynamic_pointer_cast<ReclamationTask>(task_ptr);
+            const bool settlement_stop = !m_thread_idle && ra && ra->settlement_stop().requested();
+            if (settlement_stop) {
+                // Discard later rows under the same lock that accepts a settlement request.
+                stop(false);
+            }
+            else if (!m_tasks_list.empty()) {
                 m_tasks_list.pop_front();
             }
             lock.unlock();
+
+            if (settlement_stop) {
+                auto info = callback_json;
+                info["what"] = ra->settlement_confirmed() ? "RA4SettlementConfirmed" : "RA4SettlementUnconfirmed";
+                append_callback(AsstMsg::SubTaskExtraInfo, info);
+            }
 
             if (exception_kind != TaskExceptionKind::OutOfMemory) {
                 finished_tasks.emplace_back(id);

@@ -148,6 +148,9 @@ protected:
         Reprobe,
     };
 
+    static std::string
+        local_raw_command(const std::string& adb_path, std::string_view address, std::string_view png_template);
+
     using DecodeFunc = std::function<bool(const std::string&)>;
     ScreencapResult screencap(
         const std::string& cmd,
@@ -177,7 +180,7 @@ protected:
 
     AsstCallback m_callback;
 
-    std::mutex m_callcmd_mutex;
+    std::timed_mutex m_callcmd_mutex;
 
     std::shared_ptr<asst::PlatformIO> m_platform_io = nullptr;
 
@@ -195,6 +198,7 @@ protected:
         std::string press_esc;
 
         std::string screencap_raw_by_nc;
+        std::string screencap_raw_exec_out;
         std::string screencap_raw_with_gzip;
         std::string screencap_encode;
         std::string release;
@@ -223,6 +227,7 @@ protected:
             // Default,
             RawByNc,
             RawWithGzip,
+            RawExecOut,
             Encode,
             ModAvdExtras,
 #if ASST_WITH_EMULATOR_EXTRAS
@@ -246,7 +251,6 @@ protected:
     bool m_server_started = false;
     bool m_inited = false;
     bool m_kill_adb_on_exit = false;
-    long long m_last_command_duration = 0;                       // 上次命令执行用时
     std::deque<long long> m_screencap_cost;                      // 截图用时
     int m_screencap_times = 0;                                   // 截图次数
     std::chrono::steady_clock::time_point m_last_fps_check_time; // 上次帧率检测时间

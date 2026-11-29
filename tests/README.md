@@ -51,3 +51,23 @@ mkdir -p "$scratch/auth"
 ## Native operator progression replay on macOS arm64
 
 With the same Debug build, run `sh tests/run_oper_progress_level_replay.sh`. The fixture checks plan validation, strict inspection, level-dial movement and skill rank confirmation using a local controller. To exercise both level number regions on a captured level-selection screen, pass its path and the displayed target, for example `sh tests/run_oper_progress_level_replay.sh "$dial_png" 60`. The test loads the Korean resource overlay.
+
+### Unattended KR screen replay
+
+Run `tests/run_unattended_probe_replays.sh Title matched TITLE.png Mizuki blocked AUTH.png RA4 unknown WRONG_MODE.png` with a Debug MaaCore build. Each group selects a probe, expected result and local 16:9 capture. `BattleInput matched PAUSED.png` checks a swipe on the mock controller. The built-in synthetic replay follows the RA-4 navigation and repeat path, rejects an RA-15 detail and checks the Mizuki result and reward transitions. Black frames, a generic back button, abandonment, and early settlement must block input. `PopupClose matched NOTICE.png` verifies the notice-specific marker and close control in a captured popup. It uses the same library and resource path overrides as the native roguelike replays.
+
+Use the checked-in text atlas for both queue termination and incident evidence. The queue case passes the settlement request to a running task through the public API in ordinary and unattended modes. The mock device accepts only the current round’s opening and final clicks. The next queued task must stay idle.
+
+```sh
+tests/run_unattended_probe_replays.sh RA4Queue matched tests/unattended_text.png Evidence matched tests/unattended_text.png
+```
+
+For Tales, use a private 16:9 capture of the Korean settlement heading ｢생존 주기 완료｣. A capture during the animation exercises title recognition before the continue prompt appears. For the positive flow fixture, add ｢탭 하여 계속하기｣ to the lower center of that capture. For the negative fixture, put the same prompt in the same position on a plain background. The flow supplies 21 initial unknown frames. It accepts one click when the title and prompt appear together, or stops at 42 frames with zero clicks when only the prompt appears.
+
+```sh
+tests/run_unattended_probe_replays.sh TalesRecoveryTitle matched "$title_png" TalesRecoveryFlow matched "$title_and_prompt_png" TalesRecoveryFlow unknown "$prompt_only_png"
+```
+
+### Local ADB capture on macOS
+
+Run `tests/run_local_adb_capture_replay.sh RECORDED_SCREEN_PNG` with the arm64 Debug core. A fake transport converts the recorded frame into raw, gzip and PNG responses, including invalid raw data. The timeout case launches the replay executable itself as a silent mock ADB. It verifies selection, pixel equality, fallback and CPU use while waiting.
