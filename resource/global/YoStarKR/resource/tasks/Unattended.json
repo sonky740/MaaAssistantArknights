@@ -1,0 +1,256 @@
+{
+    "UnattendedProtectedScreen": {
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "ocrReplace": [[" ", ""]],
+        "text": [
+            "삭제후복구",
+            "복구할수없",
+            "로그인인증실패",
+            "재로그인",
+            "다시로그인",
+            "본인인증",
+            "인증코드",
+            "비밀번호",
+            "계정선택",
+            "결제확인",
+            "구매하시겠",
+            "결제수단",
+            "결제하기",
+            "전투를포기",
+            "작전을포기",
+            "즉시정산",
+            "탐색을포기"
+        ],
+        "roi": [50, 60, 1180, 600]
+    },
+    "UnattendedTitle": {
+        "baseTask": "StartToWakeUp",
+        "template": "StartToWakeUp.png",
+        "action": "ClickSelf",
+        "next": ["UnattendedStart#next"]
+    },
+    "UnattendedGameStart": {
+        "baseTask": "GameStart",
+        "template": "GameStart.png",
+        "next": ["UnattendedStart#next"]
+    },
+    "UnattendedStart": {
+        "algorithm": "JustReturn",
+        "next": [
+            "Home",
+            "UnattendedTitle",
+            "UnattendedGameStart",
+            "UnattendedNotice",
+            "UnattendedDailyAttendance",
+            "UnattendedHuntingAttendance"
+        ]
+    },
+    "UnattendedNotice": {
+        "algorithm": "OcrDetect",
+        "text": ["시스템공지"],
+        "fullMatch": true,
+        "ocrReplace": [[" ", ""]],
+        "roi": [550, 70, 250, 95],
+        "next": ["UnattendedPopupClose"]
+    },
+    "UnattendedDailyAttendance": {
+        "baseTask": "UnattendedNotice",
+        "text": ["출석체크완료"],
+        "roi": [900, 568, 245, 108]
+    },
+    "UnattendedHuntingAttendance": {
+        "baseTask": "UnattendedNotice",
+        "text": ["사냥의나날", "HUNTINGTIME"],
+        "roi": [22, 135, 430, 140]
+    },
+    "UnattendedPopupClose": {
+        "baseTask": "CloseAnno",
+        "template": ["CloseAnno.png", "CloseAnnoTexas.png"],
+        "next": ["UnattendedStart#next"]
+    },
+    "UnattendedMizukiVictoryText": {
+        "algorithm": "OcrDetect",
+        "fullMatch": true,
+        "ocrReplace": [[" ", ""]],
+        "text": ["작전성공", "작전완료", "MISSIONACCOMPLISHED"],
+        "roi": [100, 135, 1080, 435]
+    },
+    "UnattendedMizukiEntry": {
+        "algorithm": "JustReturn",
+        "next": [
+            "Mizuki@Roguelike@StartExplore",
+            "Mizuki@Roguelike@Continue",
+            "UnattendedMizukiRewards",
+            "Mizuki@Roguelike@GetDropCompleted",
+            "UnattendedMizukiEncounter",
+            "Mizuki@Roguelike@NextLevel",
+            "Mizuki@Roguelike@StageCombatOps",
+            "Mizuki@Roguelike@StageEncounter",
+            "Mizuki@Roguelike@StageSafeHouse",
+            "Mizuki@Roguelike"
+        ]
+    },
+    "UnattendedMizukiRewards": {
+        "baseTask": "Mizuki@Roguelike@GetDropLeave",
+        "template": "Mizuki@Roguelike@GetDropLeave.png",
+        "action": "DoNothing",
+        "next": ["Mizuki@Roguelike@GetDrops#next", "Mizuki@Roguelike@GetDropLeave"]
+    },
+    "UnattendedMizukiEncounter": {
+        "algorithm": "OcrDetect",
+        "text": ["사라진풍습"],
+        "ocrReplace": [[" ", ""]],
+        "fullMatch": true,
+        "roi": [86, 440, 520, 74],
+        "next": ["Mizuki@Roguelike@StageEncounterJudgeOption"]
+    },
+    "UnattendedRA4Entry": {
+        "algorithm": "JustReturn",
+        "next": [
+            "UnattendedRA4Home",
+            "UnattendedRA4Open",
+            "UnattendedRA4Prepare",
+            "UnattendedRA4MapCard",
+            "UnattendedRA4Enter",
+            "UnattendedRA4Select",
+            "UnattendedReclamationMode",
+            "UnattendedRA4MapPan"
+        ]
+    },
+    "UnattendedRA4Home": {
+        "baseTask": "TerminalDefault",
+        "template": ["Default/Terminal.png", "Default/Terminal-90.png"],
+        "next": [
+            "UnattendedRA4Open",
+            "UnattendedRA4Prepare",
+            "UnattendedRA4MapCard",
+            "UnattendedRA4Enter",
+            "UnattendedRA4Select",
+            "UnattendedReclamationMode",
+            "UnattendedRA4MapPan"
+        ]
+    },
+    "UnattendedReclamationMode": {
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "ocrReplace": [[" ", ""]],
+        "text": ["생존연산"],
+        "roi": [0, 290, 1280, 430],
+        "fullMatch": true,
+        "action": "ClickSelf",
+        "next": [
+            "UnattendedRA4Open",
+            "UnattendedRA4Prepare",
+            "UnattendedRA4MapCard",
+            "UnattendedRA4Enter",
+            "UnattendedRA4Select",
+            "UnattendedReclamationMode",
+            "UnattendedRA4MapPan"
+        ],
+        "postDelay": 700,
+        "maxTimes": 3,
+        "exceededNext": ["UnattendedRA4Prepare"]
+    },
+    "UnattendedRA4Select": {
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "ocrReplace": [[" ", ""]],
+        "text": ["리런치앵커"],
+        "roi": [0, 0, 1280, 720],
+        "fullMatch": true,
+        "action": "ClickSelf",
+        "next": [
+            "UnattendedRA4Open",
+            "UnattendedRA4Prepare",
+            "UnattendedRA4MapCard",
+            "UnattendedRA4Enter",
+            "UnattendedRA4Select",
+            "UnattendedReclamationMode",
+            "UnattendedRA4MapPan"
+        ],
+        "postDelay": 700,
+        "maxTimes": 3,
+        "exceededNext": ["UnattendedRA4Prepare"]
+    },
+    "UnattendedRA4Enter": {
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "ocrReplace": [[" ", ""]],
+        "text": ["리런치앵커로이동", "리런치앵커진입"],
+        "roi": [360, 300, 920, 420],
+        "fullMatch": true,
+        "action": "ClickSelf",
+        "next": [
+            "UnattendedRA4Open",
+            "UnattendedRA4Prepare",
+            "UnattendedRA4MapCard",
+            "UnattendedRA4Enter",
+            "UnattendedRA4Select",
+            "UnattendedReclamationMode",
+            "UnattendedRA4MapPan"
+        ],
+        "postDelay": 700,
+        "maxTimes": 3,
+        "exceededNext": ["UnattendedRA4Prepare"]
+    },
+    "UnattendedRA4MapCard": {
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "ocrReplace": [[" ", ""]],
+        "text": ["RA-4"],
+        "roi": [0, 100, 1280, 540],
+        "fullMatch": true,
+        "action": "ClickSelf",
+        "next": ["UnattendedRA4Open", "UnattendedRA4Prepare"],
+        "postDelay": 600
+    },
+    "UnattendedRA4Open": {
+        "baseTask": "RelaunchAnchor@RA@RA4-OpenConstruction",
+        "next": ["RelaunchAnchor@RA@RA4-ChooseStrategy"]
+    },
+    "UnattendedRA4Header": {
+        "algorithm": "OcrDetect",
+        "isAscii": true,
+        "fullMatch": true,
+        "cache": false,
+        "text": ["RA-4"],
+        "ocrReplace": [[" ", ""]],
+        "roi": [845, 55, 420, 270]
+    },
+    "UnattendedOtherStageHeader": {
+        "baseTask": "UnattendedRA4Header",
+        "text": ["RA-1", "RA-2", "RA-3", "RA-5", "RA-6", "RA-7", "RA-8", "RA-9", "RA-10", "RA-11", "RA-12", "RA-13", "RA-14", "RA-15"]
+    },
+    "UnattendedRA4Prepare": {
+        "baseTask": "RelaunchAnchor@RA@RA4-Prepare",
+        "text": ["RA-4"],
+        "fullMatch": true,
+        "ocrReplace": [[" ", ""]],
+        "action": "ClickSelf",
+        "next": ["RelaunchAnchor@RA@RA4-OpenConstruction", "UnattendedRA4Prepare"]
+    },
+    "UnattendedRA4MapPan": {
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "ocrReplace": [[" ", ""]],
+        "text": ["건설부품"],
+        "roi": [120, 0, 215, 54],
+        "fullMatch": true,
+        "action": "Swipe",
+        "specificRect": [975, 495, 5, 5],
+        "rectMove": [445, 495, 5, 5],
+        "postDelay": 1000,
+        "maxTimes": 4,
+        "exceededNext": ["UnattendedRA4MapCard", "UnattendedRA4Prepare"],
+        "next": [
+            "UnattendedRA4Open",
+            "UnattendedRA4Prepare",
+            "UnattendedRA4MapCard",
+            "UnattendedRA4Enter",
+            "UnattendedRA4Select",
+            "UnattendedReclamationMode",
+            "UnattendedRA4MapPan"
+        ]
+    }
+}

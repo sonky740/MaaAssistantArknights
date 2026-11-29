@@ -13,7 +13,7 @@ public:
     using VisionHelper::VisionHelper;
     virtual ~RegionOCRer() override = default;
 
-    ResultOpt analyze() const;
+    ResultOpt analyze(std::vector<std::string>* observed_text = nullptr) const;
 
     void set_use_raw(bool use_raw) { m_params.use_raw = use_raw; }
 

@@ -26,6 +26,7 @@ public:
     };
 
 public:
+    using ClickHandler = std::function<bool(std::string_view, const Rect&)>;
     using ActionGuard = std::function<bool(const TaskInfo&, const Rect&, const cv::Mat*)>;
     using AbstractTask::AbstractTask;
     ProcessTask(const AbstractTask& abs, std::vector<std::string> tasks_name);
@@ -43,6 +44,7 @@ public:
     bool run_with_terminal_parent(ProcessTask* parent);
     bool allow_direct_input();
 
+    void set_click_handler(ClickHandler click) { m_click_handler = std::move(click); }
     void set_action_guard(ActionGuard guard) { m_action_guard = std::move(guard); }
 
     ProcessTask& set_task_delay(int delay) noexcept;
@@ -91,7 +93,7 @@ protected:
     TimesLimitData calc_time_limit(TaskConstPtr task) const;
     int calc_post_delay(TaskConstPtr task) const;
 
-    void exec_click_task(const Rect& matched_rect) const;
+    NodeStatus exec_click_task(std::string_view name, const Rect& matched_rect) const;
     void exec_input_task(const std::string& text) const;
     void exec_swipe_task(
         const Rect& r1,
@@ -106,6 +108,7 @@ protected:
     ProcessTask* m_terminal_parent = nullptr;
     bool m_terminal_detected = false;
     ActionGuard m_action_guard;
+    ClickHandler m_click_handler;
     TaskList m_begin_task_list;
     bool m_failure_requested = false;
     std::string m_pre_task_name;

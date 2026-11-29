@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <shared_mutex>
@@ -110,8 +111,30 @@ public:
     Controller& operator=(Controller&&) = delete;
 
     bool back_to_home();
+    void set_unattended_task(int id);
+
+    void mark_unattended_battle_ended() { m_unattended_result_pending.store(true); }
+
+    void set_unattended_battle(bool value) { m_unattended_battle.store(value); }
+
+    void set_unattended_anchor(std::string_view name);
+
+    bool unattended_active() const { return m_unattended_task.load() != 0; }
+
+    bool unattended_blocked() const { return m_unattended_task.load() < 0; }
+
+    void block_unattended_input();
 
 private:
+    bool allow_unattended_input(Rect* click_target = nullptr);
+    bool record_unattended_click(bool clicked);
+    std::atomic<int> m_unattended_task = 0;
+    std::atomic<bool> m_unattended_battle = false;
+    std::atomic<bool> m_unattended_ra4_selected = false;
+    std::atomic<bool> m_unattended_result_pending = false;
+    bool m_unattended_ra4_running = false;
+    std::mutex m_unattended_mutex;
+    std::string m_unattended_anchor;
     cv::Mat capture_image(bool raw, bool require_fresh);
     cv::Mat get_resized_image_cache(bool for_preview = false) const;
 

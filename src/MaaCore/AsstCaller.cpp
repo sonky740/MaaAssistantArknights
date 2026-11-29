@@ -8,6 +8,7 @@
 
 #include "Assistant.h"
 #include "Common/AsstTypes.h"
+#include "Common/RecognitionEvidence.h"
 #include "Config/ResourceLoader.h"
 #include "Utils/Logger.hpp"
 #include "Utils/WorkingDir.hpp"
@@ -278,6 +279,24 @@ AsstSize AsstGetImage(AsstHandle handle, void* buff, AsstSize buff_size)
     }
     memcpy(buff, img_data.data(), data_size * sizeof(decltype(img_data)::value_type));
     return data_size;
+}
+
+AsstSize AsstGetRecognitionEvidence(AsstHandle handle, AsstTaskId task_id, void* buff, AsstSize buff_size)
+{
+    if (!inited() || handle == nullptr || task_id <= 0) {
+        return NullSize;
+    }
+    try {
+        auto bytes = static_cast<asst::Assistant*>(handle)->recognition_evidence().encode(task_id);
+        if (!bytes.empty() && buff != nullptr && buff_size >= bytes.size()) {
+            memcpy(buff, bytes.data(), bytes.size());
+        }
+        return bytes.size();
+    }
+    catch (const std::exception& error) {
+        LogError << "Failed to encode recognition evidence:" << error.what();
+        return NullSize;
+    }
 }
 
 AsstSize AsstGetImageBgr(AsstHandle handle, void* buff, AsstSize buff_size)

@@ -39,6 +39,7 @@
 
 #include "Common/AsstTypes.h"
 #include "Utils/Logger.hpp"
+#include "Vision/Miscellaneous/PipelineAnalyzer.h"
 
 asst::Controller::Controller(const AsstCallback& callback, Assistant* inst) :
     InstHelper(inst),
@@ -145,6 +146,9 @@ void asst::Controller::sync_params()
 
 bool asst::Controller::back_to_home()
 {
+    if (unattended_active()) {
+        return false;
+    }
     CHECK_EXIST(m_controller, false);
     m_controller->back_to_home();
     return true;
@@ -177,20 +181,142 @@ bool asst::Controller::stop_game(const std::string& client_type)
     return m_controller->stop_game(client_type);
 }
 
+void asst::Controller::set_unattended_task(int id)
+{
+    std::lock_guard lock(m_unattended_mutex);
+    m_unattended_result_pending.store(false);
+    m_unattended_ra4_running = false;
+    m_unattended_ra4_selected.store(false);
+    m_unattended_battle.store(false);
+    m_unattended_anchor.clear();
+    m_unattended_task.store(id);
+}
+
+void asst::Controller::set_unattended_anchor(std::string_view name)
+{
+    std::lock_guard lock(m_unattended_mutex);
+    if (name == "RelaunchAnchor@RA@RA4-Prepare") {
+        m_unattended_anchor = "UnattendedRA4Prepare";
+    }
+    else {
+        m_unattended_anchor = name;
+    }
+}
+
+void asst::Controller::block_unattended_input()
+{
+    int id = m_unattended_task.load();
+    if (id > 0) {
+        m_unattended_task.compare_exchange_strong(id, -id);
+    }
+}
+
+bool asst::Controller::allow_unattended_input(Rect* click_target)
+{
+    const int id = m_unattended_task.load();
+    if (id <= 0) {
+        return id == 0;
+    }
+    std::string anchor;
+    {
+        std::lock_guard lock(m_unattended_mutex);
+        anchor = m_unattended_anchor;
+    }
+    const bool pending_result = m_unattended_result_pending.exchange(false);
+    const bool selected_ra4 = m_unattended_ra4_selected.exchange(false);
+    const auto frame = get_image_if_available();
+    auto deny = [&] {
+        block_unattended_input();
+        return false;
+    };
+    if (frame.empty() || anchor.empty()) {
+        return deny();
+    }
+    PipelineAnalyzer analyzer(frame, {}, m_inst);
+    auto match = [&analyzer](std::vector<std::string> tasks) {
+        analyzer.set_tasks(std::move(tasks));
+        return analyzer.analyze();
+    };
+    if (match({ "RoguelikeAuthenticationFailed", "UnattendedProtectedScreen" })) {
+        return deny();
+    }
+    if (m_unattended_battle.load()) {
+        if (!match({ "BattleOfficiallyBegin" }) &&
+            !(match({ "BattleKillsFlag" }) && match({ "BattleHpFlag", "BattleHpFlag2", "BattleCostFlag" }))) {
+            return deny();
+        }
+    }
+    else {
+        const auto screen = match({ anchor });
+        if (!screen) {
+            return deny();
+        }
+        if (anchor == "UnattendedPopupClose" || anchor == "UnattendedRA4MapCard" || anchor == "UnattendedRA4Prepare") {
+            if (!click_target) {
+                return deny();
+            }
+            *click_target = screen->rect;
+        }
+        if ((anchor == "UnattendedRA4Open" || anchor == "RelaunchAnchor@RA@RA4-OpenConstruction") &&
+            (match({ "UnattendedOtherStageHeader" }) || (!selected_ra4 && !match({ "UnattendedRA4Header" })))) {
+            return deny();
+        }
+        if (anchor == "Mizuki@Roguelike@MissionCompletedFlag" &&
+            (!pending_result || !match({ "UnattendedMizukiVictoryText" }))) {
+            return deny();
+        }
+        if (anchor == "UnattendedPopupClose" &&
+            !match({ "UnattendedNotice", "UnattendedDailyAttendance", "UnattendedHuntingAttendance" })) {
+            return deny();
+        }
+    }
+    return !need_exit() && m_unattended_task.load() == id;
+}
+
+bool asst::Controller::record_unattended_click(bool clicked)
+{
+    if (clicked && unattended_active()) {
+        std::lock_guard lock(m_unattended_mutex);
+        const bool finished =
+            m_unattended_anchor == "RelaunchAnchor@RA@RA4-FinishConstruction" && m_unattended_ra4_running;
+        m_unattended_ra4_selected.store(
+            m_unattended_anchor == "UnattendedRA4MapCard" || m_unattended_anchor == "UnattendedRA4Prepare" || finished);
+        if (finished) {
+            m_unattended_ra4_running = false;
+        }
+        else if (
+            m_unattended_anchor == "UnattendedRA4Open" ||
+            m_unattended_anchor == "RelaunchAnchor@RA@RA4-OpenConstruction") {
+            m_unattended_ra4_running = true;
+        }
+    }
+    return clicked;
+}
+
 bool asst::Controller::click(const Point& p)
 {
+    if (!allow_unattended_input()) {
+        return false;
+    }
     CHECK_EXIST(m_controller, false);
-    return m_scale_proxy->click(p);
+    return record_unattended_click(m_scale_proxy->click(p));
 }
 
 bool asst::Controller::click(const Rect& rect)
 {
+    Rect target = rect;
+    if (!allow_unattended_input(&target)) {
+        return false;
+    }
     CHECK_EXIST(m_controller, false);
-    return m_scale_proxy->click(rect);
+    return record_unattended_click(m_scale_proxy->click(target));
 }
 
 bool asst::Controller::input(const std::string& text)
 {
+    if (unattended_active()) {
+        return false;
+    }
     CHECK_EXIST(m_controller, false);
     return m_controller->input(text);
 }
@@ -209,6 +335,9 @@ bool asst::Controller::swipe(
     double slope_out,
     bool with_pause)
 {
+    if (!allow_unattended_input()) {
+        return false;
+    }
     CHECK_EXIST(m_controller, false);
     return m_scale_proxy
         ->swipe(p1, p2, duration, extra_swipe, slope_in, slope_out, resolve_swipe_with_pause(with_pause));
@@ -224,6 +353,9 @@ bool asst::Controller::swipe(
     bool with_pause,
     bool high_resolution_swipe_fix)
 {
+    if (!allow_unattended_input()) {
+        return false;
+    }
     CHECK_EXIST(m_controller, false);
     return m_scale_proxy->swipe(
         r1,
@@ -239,6 +371,9 @@ bool asst::Controller::swipe(
 bool asst::Controller::inject_input_event(InputEvent& event)
 {
     // 与 click/swipe 一致必须经 scale proxy，否则任务层的基准坐标未乘分辨率倍率直发设备
+    if (unattended_active()) {
+        return false;
+    }
     CHECK_EXIST(m_scale_proxy, false);
     return m_scale_proxy->inject_input_event(event);
 }
@@ -247,6 +382,9 @@ bool asst::Controller::press_esc()
 {
     LogTraceFunction;
 
+    if (!allow_unattended_input()) {
+        return false;
+    }
     CHECK_EXIST(m_controller, false);
     return m_controller->press_esc();
 }

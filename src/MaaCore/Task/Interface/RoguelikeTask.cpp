@@ -325,7 +325,24 @@ bool asst::RoguelikeTask::set_params(const json::value& params)
     const auto& theme = m_config_ptr->get_theme();
     const auto& mode = m_config_ptr->get_mode();
 
-    m_roguelike_task_ptr->set_tasks({ theme + "@Roguelike@Begin" });
+    if (unattended && (theme != "Mizuki" || mode != RoguelikeMode::Exp)) {
+        return false;
+    }
+    m_roguelike_task_ptr->set_tasks({ unattended ? "UnattendedMizukiEntry" : theme + "@Roguelike@Begin" });
+
+    if (unattended) {
+        const auto entry = Task.get("UnattendedMizukiEntry");
+        if (!entry) {
+            return false;
+        }
+        auto resume = entry->next;
+        std::erase(resume, "Mizuki@Roguelike@Continue");
+        resume.insert(resume.begin(), "Mizuki@Roguelike@MissionFailedFlag2");
+        m_roguelike_task_ptr->override_next("Mizuki@Roguelike@Continue", std::move(resume));
+        m_roguelike_task_ptr->override_next(
+            "Mizuki@Roguelike@MissionCompletedFlag",
+            { "UnattendedMizukiRewards", "Mizuki@Roguelike@GetDropCompleted", "Mizuki@Roguelike@ClickToDrops" });
+    }
 
     if (mode == RoguelikeMode::Investment) {
         // 刷源石锭模式是否进入第二层

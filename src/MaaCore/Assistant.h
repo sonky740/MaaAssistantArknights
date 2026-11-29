@@ -69,6 +69,7 @@ namespace asst
 {
 class Controller;
 class InterfaceTask;
+class RecognitionEvidence;
 class Status;
 
 class Assistant : public AsstExtAPI
@@ -123,6 +124,8 @@ public:
     std::shared_ptr<Controller> ctrler() const { return m_ctrler; }
 
     std::shared_ptr<Status> status() const { return m_status; }
+
+    RecognitionEvidence& recognition_evidence() const { return *m_recognition_evidence; }
 
     bool need_exit() const { return m_thread_idle && m_running; }
 
@@ -204,6 +207,7 @@ private:
     bool ctrl_click(int x, int y);
     bool ctrl_screencap();
 
+    std::unique_ptr<RecognitionEvidence> m_recognition_evidence;
     std::string m_uuid;
 
     std::shared_ptr<Controller> m_ctrler = nullptr;

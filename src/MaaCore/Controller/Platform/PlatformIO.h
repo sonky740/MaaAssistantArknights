@@ -10,6 +10,11 @@ namespace asst
 {
 class IOHandler;
 
+inline bool is_local_raw_exec_out(std::string_view cmd)
+{
+    return cmd.starts_with("exec '") && cmd.ends_with(" exec-out screencap");
+}
+
 enum class PlatformType
 {
     Native, // Win32IO or PosixIO

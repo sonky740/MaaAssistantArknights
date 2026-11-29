@@ -177,22 +177,40 @@ std::optional<int> asst::PosixIO::call_command(
 
     // whether we recv_by_socket or not, we have to
     // drain the output pipe so that it doesn't block I/O.
-    // std::array<::pollfd, 1> events { ::pollfd { .fd = pipe_out[PIPE_READ], .events = POLLIN } };
+    const bool raw_capture = is_local_raw_exec_out(cmd);
     while (true) {
         ssize_t read_num = ::read(pipe_out[PIPE_READ], pipe_buffer.get(), pipe_buffer.size());
         while (read_num > 0) {
+            if (raw_capture && (check_timeout() || need_exit())) {
+                break;
+            }
             if (!recv_by_socket) {
                 pipe_data.insert(pipe_data.end(), pipe_buffer.get(), pipe_buffer.get() + read_num);
             }
             read_num = ::read(pipe_out[PIPE_READ], pipe_buffer.get(), pipe_buffer.size());
         }
+        if (raw_capture && (check_timeout() || need_exit())) {
+            break;
+        }
         if (read_num == -1 && errno == EAGAIN) {
-            // if (::poll(events.data(), events.size(), 1000) > 0) continue;
-            std::this_thread::yield();
+            if (raw_capture) {
+                const auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start_time).count();
+                const int wait = static_cast<int>(std::clamp<int64_t>(timeout - elapsed, 1, 100));
+                ::pollfd event { .fd = pipe_out[PIPE_READ], .events = POLLIN, .revents = 0 };
+                if (::poll(&event, 1, wait) < 0 && errno != EINTR) {
+                    break;
+                }
+            }
+            else {
+                std::this_thread::yield();
+            }
         }
         else if (::waitpid(m_child, &exit_ret, WNOHANG) != 0) {
             child_exited = true;
             break;
+        }
+        if (raw_capture && read_num == 0) {
+            std::this_thread::sleep_for(milliseconds(1));
         }
         if (check_timeout()) {
             Log.warn("timeout when reading the output, killing child:", m_child);

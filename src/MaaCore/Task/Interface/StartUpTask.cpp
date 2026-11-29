@@ -91,6 +91,12 @@ bool asst::StartUpTask::set_params(const json::value& params)
         return false;
     }
 
+    if (unattended) {
+        if (!account_name.empty()) {
+            return false;
+        }
+        m_start_up_task_ptr->set_tasks({ "UnattendedStart" });
+    }
     m_start_game = params.get("start_game_enabled", false);
     m_start_game_task_ptr->set_client_type(client_type).set_enable(m_start_game);
     m_account_switch_task_ptr->set_enable(!account_name.empty());

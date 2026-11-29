@@ -15,15 +15,15 @@
 
 using namespace asst;
 
-OCRer::ResultsVecOpt OCRer::analyze(RawCache* frame_cache) const
+OCRer::ResultsVecOpt OCRer::analyze(RawCache* frame_cache, std::vector<std::string>* observed_text) const
 {
     if (m_roi.empty()) {
         return std::nullopt;
     }
-    return analyze_roi(make_roi(m_image, m_roi), frame_cache);
+    return analyze_roi(make_roi(m_image, m_roi), frame_cache, observed_text);
 }
 
-OCRer::ResultsVecOpt OCRer::analyze_masked(const cv::Mat& mask, const Rect& mask_roi) const
+OCRer::ResultsVecOpt OCRer::analyze_masked(const cv::Mat& mask, const Rect& mask_roi, std::vector<std::string>* observed_text) const
 {
     if (m_roi.empty()) {
         return std::nullopt;
@@ -35,10 +35,10 @@ OCRer::ResultsVecOpt OCRer::analyze_masked(const cv::Mat& mask, const Rect& mask
     if (!overlap.empty()) {
         m_image(overlap).copyTo(masked(overlap - crop.tl()), mask(overlap - bounds.tl()));
     }
-    return analyze_roi(masked, nullptr);
+    return analyze_roi(masked, nullptr, observed_text);
 }
 
-OCRer::ResultsVecOpt OCRer::analyze_roi(const cv::Mat& image_roi, RawCache* frame_cache) const
+OCRer::ResultsVecOpt OCRer::analyze_roi(const cv::Mat& image_roi, RawCache* frame_cache, std::vector<std::string>* observed_text) const
 {
     const RawCache::Entry* cached = nullptr;
     if (frame_cache) {
@@ -71,6 +71,10 @@ OCRer::ResultsVecOpt OCRer::analyze_roi(const cv::Mat& image_roi, RawCache* fram
             continue;
         }
 
+        if (observed_text && observed_text->size() < 16 && res.text.size() <= 1024 &&
+            std::ranges::find(*observed_text, res.text) == observed_text->end()) {
+            observed_text->push_back(res.text);
+        }
         postproc_rect_(res);
         postproc_trim_(res);
         postproc_replace_(res);

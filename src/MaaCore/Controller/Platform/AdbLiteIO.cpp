@@ -19,6 +19,13 @@ std::optional<int> asst::AdbLiteIO::call_command(
         return std::nullopt;
     }
 
+#ifdef __APPLE__
+    // The streaming adb-lite reader has no deadline. The raw capture probe must yield to its fallback.
+    if (is_local_raw_exec_out(cmd)) {
+        return NativeIO::call_command(cmd, false, pipe_data, sock_data, timeout, start_time);
+    }
+#endif
+
     // TODO: 实现 timeout，目前暂时忽略
     std::ignore = timeout;
     std::ignore = start_time;

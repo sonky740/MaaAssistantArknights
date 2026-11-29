@@ -32,8 +32,8 @@ public:
     using VisionHelper::VisionHelper;
     virtual ~OCRer() override = default;
 
-    ResultsVecOpt analyze(RawCache* frame_cache = nullptr) const;
-    ResultsVecOpt analyze_masked(const cv::Mat& mask, const Rect& mask_roi) const;
+    ResultsVecOpt analyze(RawCache* frame_cache = nullptr, std::vector<std::string>* observed_text = nullptr) const;
+    ResultsVecOpt analyze_masked(const cv::Mat& mask, const Rect& mask_roi, std::vector<std::string>* observed_text = nullptr) const;
 
     // FIXME: 老接口太难重构了，先弄个这玩意兼容下，后续慢慢全删掉
     const auto& get_result() const noexcept { return m_result; }
@@ -54,7 +54,7 @@ protected:
     bool filter_and_replace_by_required_(Result& res) const;
 
 private:
-    ResultsVecOpt analyze_roi(const cv::Mat& image_roi, RawCache* frame_cache) const;
+    ResultsVecOpt analyze_roi(const cv::Mat& image_roi, RawCache* frame_cache, std::vector<std::string>* observed_text) const;
 
     // FIXME: 老接口太难重构了，先弄个这玩意兼容下，后续慢慢全删掉
     mutable ResultsVec m_result;
