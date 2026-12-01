@@ -249,6 +249,14 @@ bool asst::Controller::allow_unattended_input(Rect* click_target)
         }
     }
     else {
+        // During the limit animation, the old investment button can remain visible.
+        if (anchor == "Mizuki@Roguelike@StageTraderInvestConfirm" &&
+            match({ "Roguelike@StageTraderInvestSystemError" })) {
+            if (!match({ "Roguelike@StageTraderInvestCancel" })) {
+                return deny();
+            }
+            return false;
+        }
         const auto screen = match({ anchor });
         if (!screen) {
             return deny();

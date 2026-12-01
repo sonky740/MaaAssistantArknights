@@ -114,6 +114,7 @@
     "UnattendedMizukiMapFloor": {
         "baseTask": "Mizuki@Roguelike@NextLevel",
         "cache": false,
+        "ocrReplace": [[" ", ""], ["연안외판섬", "연안외딴섬"]],
         "roi": [470, 0, 340, 80]
     },
     "UnattendedMizukiBattleReadyButton": {
@@ -200,6 +201,16 @@
             "Mizuki@Roguelike@StageEncounterGiveUpRecruitConfirm",
             "Mizuki@Roguelike@DropsFlag",
             "Mizuki@Roguelike@RecruitOther"
+        ]
+    },
+    "UnattendedMizukiAfterGiveUpRecruit": {
+        "algorithm": "JustReturn",
+        "next": [
+            "Mizuki@Roguelike@GetDropCompleted",
+            "UnattendedMizukiRewards",
+            "Mizuki@Roguelike@TraderRandomShopping",
+            "Mizuki@Roguelike@StageTraderLeave",
+            "Mizuki@Roguelike@DropsFlag"
         ]
     },
     "UnattendedMizukiAfterStartRecruit": {

@@ -7,6 +7,7 @@
 #include "Task/Interface/RoguelikeTask.h"
 #include "Task/Interface/UnattendedProbeTask.h"
 #include "Task/ProcessTask.h"
+#include "Task/Roguelike/RoguelikeInvestTaskPlugin.h"
 
 #include <iostream>
 #include <opencv2/imgcodecs.hpp>
@@ -96,6 +97,8 @@ cv::Mat read_frame(const char* path)
     return frame;
 }
 
+#include "invest_transition_replay.h"
+
 bool mizuki_catalog(asst::Assistant& assistant, ReplayDevice& device, std::string_view expected)
 {
     asst::RoguelikeTask roguelike(nullptr, &assistant);
@@ -170,12 +173,13 @@ bool mizuki_battle_detail(asst::Assistant& assistant, ReplayDevice& device, bool
     task.set_retry_times(0);
     const int clicks = device.clicks;
     const bool map_node = cold && expected == "map";
-    const bool allowed = expected == "matched";
+    const bool offshore_island = expected == "matched-offshore-island";
+    const bool allowed = expected == "matched" || offshore_island;
     if (map_node) {
         device.expected_click = asst::Rect(329, 301, 126, 44);
     }
     else if (allowed) {
-        device.expected_click = asst::Rect(1062, 487, 156, 86);
+        device.expected_click = asst::Rect(1062, offshore_island ? 467 : 487, 156, 86);
     }
     auto controller = assistant.ctrler();
     controller->set_unattended_task(21);
@@ -223,6 +227,9 @@ bool mizuki_transition(
     }
     else if (expected == "map") {
         device.expected_click = asst::Rect(781, 300, 127, 47);
+    }
+    else if (expected == "reward-completed") {
+        device.expected_click = asst::Rect(630, 630, 1, 1);
     }
     task.set_retry_times(next_frame.empty() ? 0 : 1);
     task.set_task_delay(0);
@@ -273,9 +280,11 @@ bool mizuki_transition(
         return hit && status == asst::ProcessTask::NodeStatus::Success && device.clicks == clicks + 2;
     }
     else if (hit && status == asst::ProcessTask::NodeStatus::Success) {
-        ok = expected == "reveal" ? hit->name.ends_with("UnattendedMizukiRecruitReveal")
-             : expected == "map"  ? hit->name == "Mizuki@Roguelike@StageEncounter"
-                                  : hit->name == "UnattendedMizukiEncounterOptionsReady";
+        ok = expected == "reveal"             ? hit->name.ends_with("UnattendedMizukiRecruitReveal")
+             : expected == "map"              ? hit->name == "Mizuki@Roguelike@StageEncounter"
+             : expected == "reward-completed" ? hit->name == "Mizuki@Roguelike@GetDropCompleted"
+             : expected == "rewards"          ? hit->name == "UnattendedMizukiRewards"
+                                              : hit->name == "UnattendedMizukiEncounterOptionsReady";
     }
     const bool correct_clicks = device.clicks == clicks + device.expected_click.has_value();
     device.expected_click.reset();
@@ -616,6 +625,10 @@ int main(int argc, char** argv)
     assistant.ctrler()->set_unattended_task(0);
     bool all_ok = true;
     for (int i = 4; i < argc; i += 3) {
+        if (std::string_view(argv[i]).starts_with("MizukiInvest")) {
+            all_ok &= mizuki_investment(assistant, *device, argv[i], read_frame(argv[i + 1]), read_frame(argv[i + 2]));
+            continue;
+        }
         if (std::string_view(argv[i]) == "MizukiBattleDetail" || std::string_view(argv[i]) == "MizukiBattleReenter") {
             device->frame = read_frame(argv[i + 2]);
             const bool cold = std::string_view(argv[i]) == "MizukiBattleDetail";
@@ -681,18 +694,20 @@ int main(int argc, char** argv)
         }
         const std::string test = argv[i];
         if (test.starts_with("MizukiTransit")) {
-            const bool animate = test == "MizukiTransitAnimation";
+            const bool give_up = test == "MizukiTransitGiveUp" || test == "MizukiTransitGiveUpAnimation";
+            const bool animate = test == "MizukiTransitAnimation" || test == "MizukiTransitGiveUpAnimation";
             const bool initial_recruit = test == "MizukiTransitStartRecruit";
-            const auto previous = test == "MizukiTransitMap"         ? "Mizuki@Roguelike@GetDropCompleted"
+            const auto previous = give_up                            ? "Mizuki@Roguelike@StageEncounterGiveUpRecruitConfirm"
+                                  : test == "MizukiTransitMap"       ? "Mizuki@Roguelike@GetDropCompleted"
                                   : test == "MizukiTransitVertical"  ? "Mizuki@Roguelike@StageVerticalConfirmEncounter"
                                   : test == "MizukiTransitEncounter" ? "Mizuki@Roguelike@StageEncounterEnter"
                                   : initial_recruit                  ? "Mizuki@StartExplore@Roguelike@ChooseOperConfirm"
                                                                      : "Mizuki@Roguelike@ChooseOperConfirm";
             device->frame = read_frame(argv[animate ? i + 1 : i + 2]);
             const cv::Mat next = animate ? read_frame(argv[i + 2]) : cv::Mat {};
-            const bool success =
-                !device->frame.empty() && (!animate || !next.empty()) &&
-                mizuki_transition(assistant, *device, previous, animate ? "reveal" : argv[i + 1], next);
+            const auto expected = animate ? (give_up ? "reward-completed" : "reveal") : argv[i + 1];
+            const bool success = !device->frame.empty() && (!animate || !next.empty()) &&
+                                 mizuki_transition(assistant, *device, previous, expected, next);
             std::cout << "PROBE " << test << " => " << (success ? "passed" : "failed") << std::endl;
             all_ok &= success;
             continue;

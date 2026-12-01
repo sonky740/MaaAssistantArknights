@@ -334,6 +334,7 @@ bool asst::RoguelikeTask::set_params(const json::value& params)
         // A successful input can leave its button visible until the next screen finishes animating.
         for (const auto& [previous, observed] : {
                  std::pair { "Mizuki@Roguelike@ChooseOperConfirm", "UnattendedMizukiAfterRecruit" },
+                 std::pair { "Mizuki@Roguelike@StageEncounterGiveUpRecruitConfirm", "UnattendedMizukiAfterGiveUpRecruit" },
                  std::pair { "Mizuki@StartExplore@Roguelike@ChooseOperConfirm", "UnattendedMizukiAfterStartRecruit" },
                  std::pair { "Mizuki@Roguelike@GetDropCompleted", "UnattendedMizukiAfterReward" },
                  std::pair { "Mizuki@Roguelike@StageEncounterEnter", "UnattendedMizukiAfterEncounterEnter" },

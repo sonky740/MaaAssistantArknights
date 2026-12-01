@@ -5,6 +5,8 @@
 #include "Task/ProcessTask.h"
 #include "Task/Roguelike/RoguelikeControlTaskPlugin.h"
 #include "Utils/Logger.hpp"
+#include "Vision/Matcher.h"
+#include "Vision/Miscellaneous/PipelineAnalyzer.h"
 #include "Vision/RegionOCRer.h"
 
 bool asst::RoguelikeInvestTaskPlugin::verify(AsstMsg msg, const json::value& details) const
@@ -34,14 +36,23 @@ bool asst::RoguelikeInvestTaskPlugin::load_params(const json::value& params)
     return true;
 }
 
+bool asst::RoguelikeInvestTaskPlugin::on_run_fails()
+{
+    // Restarting after a deposit loses the starting balance used to account for this visit.
+    return !ctrler()->unattended_active();
+}
+
 bool asst::RoguelikeInvestTaskPlugin::_run()
 {
     LogTraceFunction;
 
     auto image = ctrler()->get_image();
-    int count = 0;                     // 当次已投资的个数
-    int retry = 0;                     // 重试次数
-    auto deposit = get_deposit(image); // 当前的存款
+    int count = 0; // 当次已投资的个数
+    int retry = 0; // 重试次数
+    m_invset_error = is_investment_error(image);
+    auto deposit = m_invset_error ? std::nullopt : get_deposit(image);
+    const auto starting_deposit = deposit;
+    int sent = 0;
     // auto wallet = get_wallet(image); // 当前的钱包余额
     int count_limit = m_maximum - m_invest_count; // 可用投资次数
     const auto& settlement = [&](auto& image) {
@@ -67,10 +78,18 @@ bool asst::RoguelikeInvestTaskPlugin::_run()
     const auto& click_rect = Task.get("Roguelike@StageTraderInvest-Confirm")->specific_rect;
     LogInfo << __FUNCTION__ << "start investing, deposit: " << deposit.value_or(-1)
             << ", investable count: " << count_limit;
-    while (!need_exit() && deposit && *deposit < 999 && count_limit - count > 0) {
+    while (!need_exit() && !m_invset_error && deposit && *deposit < 999 && count_limit - count > 0) {
         int times = std::min(15, count_limit - count);
+        bool clicked = true;
         while (!need_exit() && times > 0) {
-            ctrler()->click(click_rect);
+            clicked = ctrler()->click(click_rect);
+            if (!clicked) {
+                if (ctrler()->unattended_blocked()) {
+                    return false;
+                }
+                break;
+            }
+            ++sent;
             sleep(100);
             times--;
         }
@@ -78,6 +97,13 @@ bool asst::RoguelikeInvestTaskPlugin::_run()
             sleep(500);
         }
         image = ctrler()->get_image();
+        if (is_investment_error(image)) {
+            m_invset_error = true;
+            break;
+        }
+        if (!clicked) {
+            return false;
+        }
         if (is_investment_available(image)) {          // 检查是否处于可投资状态
             const auto& wallet_ = get_wallet(image);   // 获取当前钱包余额
             const auto& deposit_ = get_deposit(image); // 获取当前存款
@@ -109,28 +135,53 @@ bool asst::RoguelikeInvestTaskPlugin::_run()
                 sleep(200);
             }
         }
-        else if (is_investment_error(image)) {
-            m_invset_error = true;
-            Log.info(__FUNCTION__, "invest system error, exit investing");
-
-            sleep(500); // 此处UI有一个从左往右的移动，等待后重新截图，防止UI错位
-            auto ocr = get_deposit_when_error(ctrler()->get_image());
-            if (ocr) {
-                // 可继续投资 / 到达投资上限999
-                count += *ocr - deposit.value_or(0);
-                deposit = *ocr;
-            }
-            else {
-                Log.error(__FUNCTION__, "failed to get deposit in error state");
-                save_img(utils::path("debug") / utils::path("roguelike") / utils::path("invest_system"));
-            }
-
-            break;
-        }
         else {
             Log.error(__FUNCTION__, "unknown state, investing aborted");
             return false;
         }
+    }
+
+    if (m_invset_error) {
+        // The balance moves while the limit panel opens.
+        std::optional<int> observation;
+        std::optional<int> final_deposit;
+        for (int attempt = 0; attempt < 5 && !need_exit(); ++attempt) {
+            if (ctrler()->unattended_active()) {
+                PipelineAnalyzer analyzer(image, {}, m_inst);
+                analyzer.set_tasks({ "RoguelikeAuthenticationFailed", "UnattendedProtectedScreen" });
+                if (analyzer.analyze()) {
+                    ctrler()->block_unattended_input();
+                    return false;
+                }
+                analyzer.set_tasks({ "Roguelike@StageTraderInvestCancel" });
+                if (!analyzer.analyze()) {
+                    return false;
+                }
+            }
+            if (!is_investment_error(image)) {
+                return false;
+            }
+            const auto reading = get_deposit_when_error(image);
+            if (reading && *reading >= deposit.value_or(0) && *reading <= 999 &&
+                (!starting_deposit || *reading - *starting_deposit <= sent)) {
+                if (observation == reading) {
+                    final_deposit = reading;
+                    break;
+                }
+                observation = reading;
+            }
+            else {
+                observation.reset();
+            }
+            sleep(500);
+            image = ctrler()->get_image();
+        }
+        if (!final_deposit) {
+            Log.error(__FUNCTION__, "failed to get deposit in error state");
+            return false;
+        }
+        count += *final_deposit - deposit.value_or(*final_deposit);
+        deposit = final_deposit;
     }
 
     const auto total = count + m_invest_count;
@@ -199,19 +250,16 @@ std::optional<int> asst::RoguelikeInvestTaskPlugin::ocr_count(const auto& img, c
 
 bool asst::RoguelikeInvestTaskPlugin::is_investment_available(const cv::Mat& image) const
 {
-    auto task = ProcessTask(*this, { "Roguelike@StageTraderInvest-Arrow" });
-    task.set_reusable_image(image).set_task_delay(0).set_retry_times(0);
-    return task.run();
+    Matcher matcher(image);
+    matcher.set_task_info("Roguelike@StageTraderInvest-Arrow");
+    return matcher.analyze().has_value();
 }
 
 bool asst::RoguelikeInvestTaskPlugin::is_investment_error(const cv::Mat& image) const
 {
-    auto task = ProcessTask(*this, { "Roguelike@StageTraderInvestSystemError" });
-    task.set_reusable_image(image)
-        .set_task_delay(0)
-        .set_times_limit("Roguelike@StageTraderInvestSystemError", 0)
-        .set_retry_times(0);
-    return task.run();
+    Matcher matcher(image);
+    matcher.set_task_info("Roguelike@StageTraderInvestSystemError");
+    return matcher.analyze().has_value();
 }
 
 std::optional<int> asst::RoguelikeInvestTaskPlugin::get_deposit(const cv::Mat& image) const
