@@ -366,13 +366,24 @@ bool asst::RoguelikeTask::set_params(const json::value& params)
         std::erase(resume, "Mizuki@Roguelike@Continue");
         resume.insert(resume.begin(), "Mizuki@Roguelike@MissionFailedFlag2");
         m_roguelike_task_ptr->override_next("Mizuki@Roguelike@Continue", std::move(resume));
-        m_roguelike_task_ptr->override_next(
-            "Mizuki@Roguelike@MissionCompletedFlag",
-            { "UnattendedMizukiRewards", "Mizuki@Roguelike@GetDropCompleted", "Mizuki@Roguelike@ClickToDrops" });
+        const auto advance = Task.get("Mizuki@Roguelike@ClickToDrops");
+        if (!advance) {
+            return false;
+        }
+        auto after_advance = advance->next;
+        after_advance.insert(after_advance.begin(), { "UnattendedMizukiRewards", "Mizuki@Roguelike@GetDropCompleted" });
+        if (!m_roguelike_task_ptr->override_next(advance->name, std::move(after_advance)) ||
+            !m_roguelike_task_ptr->override_next(
+                "Mizuki@Roguelike@MissionCompletedFlag",
+                { "UnattendedMizukiRewards", "Mizuki@Roguelike@GetDropCompleted", "Mizuki@Roguelike@ClickToDrops" })) {
+            return false;
+        }
     }
     else if (theme == "Mizuki") {
         m_roguelike_task_ptr->remove_override_next("Mizuki@Roguelike@IntegratedStrategies");
         m_roguelike_task_ptr->remove_override_next("Mizuki@Roguelike@ReturnToMap");
+        m_roguelike_task_ptr->remove_override_next("Mizuki@Roguelike@ClickToDrops");
+        m_roguelike_task_ptr->remove_override_next("Mizuki@Roguelike@MissionCompletedFlag");
     }
 
     if (mode == RoguelikeMode::Investment) {

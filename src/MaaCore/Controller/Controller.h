@@ -113,9 +113,9 @@ public:
     bool back_to_home();
     void set_unattended_task(int id);
 
-    void mark_unattended_battle_ended() { m_unattended_result_pending.store(true); }
+    void mark_unattended_battle_ended();
 
-    void set_unattended_battle(bool value) { m_unattended_battle.store(value); }
+    void set_unattended_battle(bool value);
 
     void set_unattended_anchor(std::string_view name);
 
@@ -131,7 +131,7 @@ private:
     std::atomic<int> m_unattended_task = 0;
     std::atomic<bool> m_unattended_battle = false;
     std::atomic<bool> m_unattended_ra4_selected = false;
-    std::atomic<bool> m_unattended_result_pending = false;
+    int m_unattended_victory_clicks_left = 0;
     bool m_unattended_ra4_running = false;
     std::mutex m_unattended_mutex;
     std::string m_unattended_anchor;

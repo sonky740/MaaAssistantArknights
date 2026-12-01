@@ -328,6 +328,107 @@ bool mizuki_start_recruit(
     return ok;
 }
 
+bool mizuki_victory_sequence(
+    asst::Assistant& assistant,
+    ReplayDevice& device,
+    const cv::Mat& victory,
+    const cv::Mat& changed,
+    bool rewards)
+{
+    if (victory.empty() || changed.empty()) {
+        return false;
+    }
+    const std::string result = "Mizuki@Roguelike@MissionCompletedFlag";
+    const std::string advance = "Mizuki@Roguelike@ClickToDrops";
+    const auto target = asst::Task.get(advance)->specific_rect;
+    auto controller = assistant.ctrler();
+    asst::RoguelikeTask roguelike(nullptr, &assistant);
+    roguelike.unattended = true;
+    if (!roguelike.set_params(
+            json::object { { "theme", "Mizuki" },
+                           { "mode", 0 },
+                           { "client_type", "YoStarKR" },
+                           { "unattended", true } })) {
+        return false;
+    }
+    auto& task = *roguelike.m_roguelike_task_ptr;
+    task.set_retry_times(0);
+    asst::ProcessTask::ActionGuard guard;
+    auto step = [&](const std::string& from, const std::string& expected) {
+        const auto override = task.m_next_override.find(from);
+        const auto& next = override == task.m_next_override.end() ? asst::Task.get(from)->next : override->second;
+        const auto [status, hit] = task.find_and_run_task(next, guard);
+        return status == asst::ProcessTask::NodeStatus::Success && hit && hit->name == expected;
+    };
+    auto start = [&] {
+        device.frame = victory;
+        device.expected_click = target;
+        controller->set_unattended_task(24);
+        controller->mark_unattended_battle_ended();
+        controller->set_unattended_anchor("Mizuki@Roguelike@StartAction@LoadingText");
+        controller->set_unattended_anchor("Mizuki@Roguelike@StartAction@LoadingIcon");
+        controller->set_unattended_anchor(result);
+    };
+    const auto before = device.clicks;
+    start();
+    bool ok = step(result, advance);
+    if (rewards) {
+        if (!ok || !step(advance, advance)) {
+            std::cout << "ROUTE ClickToDrops failed, clicks=" << device.clicks - before << std::endl;
+            device.expected_click.reset();
+            controller->set_unattended_task(0);
+            return false;
+        }
+        device.frame = changed;
+        device.expected_click.reset();
+        ok &= step(advance, "UnattendedMizukiRewards") && device.clicks == before + 2;
+        start();
+        ok &= controller->click(target) && controller->click(target);
+        device.expected_click.reset();
+        ok &= !controller->click(target) && controller->unattended_blocked();
+        start();
+        ok &= step(result, advance);
+        device.frame = changed;
+        device.expected_click.reset();
+        ok &= step(advance, "UnattendedMizukiRewards");
+        device.frame = victory;
+        controller->set_unattended_anchor(result);
+        ok &= !controller->click(target) && controller->unattended_blocked();
+        start();
+        ok &= controller->click(target);
+        controller->set_unattended_anchor("Mizuki@Roguelike@StartAction@LoadingText");
+        controller->set_unattended_anchor(result);
+        device.expected_click.reset();
+        ok &= !controller->click(target) && controller->unattended_blocked();
+        start();
+        controller->set_unattended_task(25);
+        controller->set_unattended_anchor(result);
+        device.expected_click.reset();
+        ok &= !controller->click(target) && controller->unattended_blocked();
+        start();
+        controller->set_unattended_battle(true);
+        controller->set_unattended_battle(false);
+        device.expected_click.reset();
+        ok &= !controller->click(target) && controller->unattended_blocked();
+        start();
+        device.expected_click = asst::Rect(500, 500, 1, 1);
+        ok &= !controller->click(*device.expected_click) && controller->unattended_blocked();
+        controller->set_unattended_task(0);
+        ok &= controller->click(*device.expected_click);
+        roguelike.unattended = false;
+        ok &= roguelike.set_params(json::object { { "theme", "Mizuki" }, { "mode", 0 }, { "client_type", "YoStarKR" } }) &&
+              !task.m_next_override.contains(result) && !task.m_next_override.contains(advance);
+    }
+    else {
+        device.frame = changed;
+        device.expected_click.reset();
+        ok &= !controller->click(target) && controller->unattended_blocked() && device.clicks == before + 1;
+    }
+    device.expected_click.reset();
+    controller->set_unattended_task(0);
+    return ok;
+}
+
 bool synthetic_route(asst::Assistant& assistant, ReplayDevice& device, const char* atlas_path)
 {
     const auto atlas = cv::imread(atlas_path);
@@ -443,9 +544,12 @@ bool synthetic_route(asst::Assistant& assistant, ReplayDevice& device, const cha
     controller->mark_unattended_battle_ended();
     controller->set_unattended_anchor("Mizuki@Roguelike@MissionCompletedFlag");
     label(7, 28, 515, 250);
-    if (!step("Mizuki@Roguelike@MissionCompletedFlag", "Mizuki@Roguelike@ClickToDrops", asst::Rect(625, 625, 12, 12))) {
+    if (!step("Mizuki@Roguelike@MissionCompletedFlag", "Mizuki@Roguelike@ClickToDrops", asst::Rect(630, 630, 1, 1)) ||
+        !controller->click(asst::Rect(630, 630, 1, 1)) || controller->click(asst::Rect(630, 630, 1, 1)) ||
+        !controller->unattended_blocked()) {
         return false;
     }
+    controller->set_unattended_task(18);
     blank();
     button("Mizuki@Roguelike@GetDropLeave.png", 950, 248);
     button("Mizuki@Roguelike@GetDrop1.png", 34, 500);
@@ -651,6 +755,14 @@ int main(int argc, char** argv)
             const bool success = mizuki_battle_detail(assistant, *device, false, "blocked");
             device->before_capture = {};
             std::cout << "PROBE MizukiBattleChanged => " << (success ? "passed" : "failed") << std::endl;
+            all_ok &= success;
+            continue;
+        }
+        const std::string_view scenario = argv[i];
+        if (scenario == "MizukiVictoryRepeat" || scenario == "MizukiVictoryInterrupt") {
+            const bool success = mizuki_victory_sequence(
+                assistant, *device, read_frame(argv[i + 1]), read_frame(argv[i + 2]), scenario == "MizukiVictoryRepeat");
+            std::cout << "PROBE " << argv[i] << " => " << (success ? "passed" : "failed") << std::endl;
             all_ok &= success;
             continue;
         }

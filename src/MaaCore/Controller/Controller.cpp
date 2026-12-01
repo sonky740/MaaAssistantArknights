@@ -9,6 +9,7 @@
 
 #include "Assistant.h"
 #include "Config/Miscellaneous/BattleDataConfig.h"
+#include "Config/TaskData.h"
 #include "MaaUtils/NoWarningCV.hpp"
 
 #ifdef _MSC_VER
@@ -42,6 +43,11 @@
 #include "Utils/Logger.hpp"
 #include "Vision/Miscellaneous/PipelineAnalyzer.h"
 #include "Vision/OCRer.h"
+
+namespace
+{
+constexpr std::string_view MizukiVictory = "Mizuki@Roguelike@MissionCompletedFlag";
+}
 
 asst::Controller::Controller(const AsstCallback& callback, Assistant* inst) :
     InstHelper(inst),
@@ -186,7 +192,7 @@ bool asst::Controller::stop_game(const std::string& client_type)
 void asst::Controller::set_unattended_task(int id)
 {
     std::lock_guard lock(m_unattended_mutex);
-    m_unattended_result_pending.store(false);
+    m_unattended_victory_clicks_left = 0;
     m_unattended_ra4_running = false;
     m_unattended_ra4_selected.store(false);
     m_unattended_battle.store(false);
@@ -194,9 +200,31 @@ void asst::Controller::set_unattended_task(int id)
     m_unattended_task.store(id);
 }
 
+void asst::Controller::mark_unattended_battle_ended()
+{
+    std::lock_guard lock(m_unattended_mutex);
+    // The victory animation can absorb the first tap before rewards become available.
+    m_unattended_victory_clicks_left = 2;
+}
+
+void asst::Controller::set_unattended_battle(bool value)
+{
+    std::lock_guard lock(m_unattended_mutex);
+    if (value) {
+        m_unattended_victory_clicks_left = 0;
+    }
+    m_unattended_battle.store(value);
+}
+
 void asst::Controller::set_unattended_anchor(std::string_view name)
 {
     std::lock_guard lock(m_unattended_mutex);
+    // Post-battle loading can repeat before the victory screen first appears.
+    const bool result_loading =
+        name == "Mizuki@Roguelike@StartAction@LoadingIcon" || name == "Mizuki@Roguelike@StartAction@LoadingText";
+    if (name != MizukiVictory && (!result_loading || m_unattended_anchor == MizukiVictory)) {
+        m_unattended_victory_clicks_left = 0;
+    }
     if (name == "RelaunchAnchor@RA@RA4-Prepare") {
         m_unattended_anchor = "UnattendedRA4Prepare";
     }
@@ -223,8 +251,10 @@ bool asst::Controller::allow_unattended_input(Rect* click_target)
     {
         std::lock_guard lock(m_unattended_mutex);
         anchor = m_unattended_anchor;
+        if (anchor != MizukiVictory || m_unattended_battle.load()) {
+            m_unattended_victory_clicks_left = 0;
+        }
     }
-    const bool pending_result = m_unattended_result_pending.exchange(false);
     const bool selected_ra4 = m_unattended_ra4_selected.exchange(false);
     const auto frame = get_image_if_available();
     auto deny = [&] {
@@ -307,9 +337,20 @@ bool asst::Controller::allow_unattended_input(Rect* click_target)
             (match({ "UnattendedOtherStageHeader" }) || (!selected_ra4 && !match({ "UnattendedRA4Header" })))) {
             return deny();
         }
-        if (anchor == "Mizuki@Roguelike@MissionCompletedFlag" &&
-            (!pending_result || !match({ "UnattendedMizukiVictoryText" }))) {
-            return deny();
+        if (anchor == MizukiVictory) {
+            const auto advance = Task.get("Mizuki@Roguelike@ClickToDrops");
+            if (!click_target || !advance || *click_target != advance->specific_rect ||
+                !match({ "UnattendedMizukiVictoryText" })) {
+                return deny();
+            }
+            std::lock_guard lock(m_unattended_mutex);
+            if (m_unattended_task.load() != id) {
+                return false;
+            }
+            if (m_unattended_anchor != anchor || m_unattended_victory_clicks_left == 0) {
+                return deny();
+            }
+            --m_unattended_victory_clicks_left;
         }
         if (anchor == "UnattendedPopupClose" &&
             !match({ "UnattendedNotice", "UnattendedDailyAttendance", "UnattendedHuntingAttendance" })) {
