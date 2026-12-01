@@ -227,7 +227,7 @@
         "cache": false,
         "fullMatch": true,
         "text": ["VANGUARD", "GUARD", "DEFENDER", "SNIPER", "CASTER", "MEDIC", "SUPPORTER", "SPECIALIST"],
-        "roi": [170, 470, 615, 95],
+        "roi": [130, 480, 655, 48],
         "action": "ClickRect",
         "specificRect": [1180, 15, 85, 60],
         "postDelay": 600,
@@ -256,7 +256,7 @@
         "algorithm": "OcrDetect",
         "cache": false,
         "fullMatch": true,
-        "roi": [575, 463, 690, 118]
+        "roi": [590, 463, 675, 118]
     },
     "UnattendedMizukiAfterReward": {
         "algorithm": "JustReturn",
