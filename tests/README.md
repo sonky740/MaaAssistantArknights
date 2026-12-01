@@ -56,6 +56,14 @@ With the same Debug build, run `sh tests/run_oper_progress_level_replay.sh`. The
 
 Run `tests/run_unattended_probe_replays.sh Title matched TITLE.png Mizuki blocked AUTH.png RA4 unknown WRONG_MODE.png` with a Debug MaaCore build. Each group selects a probe, expected result and local 16:9 capture. `BattleInput matched PAUSED.png` checks a swipe on the mock controller. The built-in synthetic replay follows the RA-4 navigation and repeat path, rejects an RA-15 detail and checks the Mizuki result and reward transitions. Black frames, a generic back button, abandonment, and early settlement must block input. `PopupClose matched NOTICE.png` verifies the notice-specific marker and close control in a captured popup. It uses the same library and resource path overrides as the native roguelike replays.
 
+Use Korean catalog captures from the same navigation sequence to check the pan, card selection, and the selected card’s entry button. The second card is Mizuki in the selection and entry fixtures. The recruitment replay uses a sniper voucher on the right and expects one click before the operator list appears.
+
+```sh
+tests/run_unattended_probe_replays.sh \
+    MizukiCatalog pan "$catalog_without_mizuki" MizukiCatalog select "$mizuki_visible" MizukiCatalog enter "$mizuki_selected" \
+    MizukiCatalogChanged "$mizuki_visible" "$authentication_dialog" MizukiStartRecruit "$vouchers" "$operator_list"
+```
+
 Use the checked-in text atlas for both queue termination and incident evidence. The queue case passes the settlement request to a running task through the public API in ordinary and unattended modes. The mock device accepts only the current round’s opening and final clicks. The next queued task must stay idle.
 
 ```sh

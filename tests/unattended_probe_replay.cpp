@@ -4,6 +4,7 @@
 #include "Config/TemplResource.h"
 #include "Controller/Controller.h"
 #include "Task/Interface/ReclamationTask.h"
+#include "Task/Interface/RoguelikeTask.h"
 #include "Task/Interface/UnattendedProbeTask.h"
 #include "Task/ProcessTask.h"
 
@@ -93,6 +94,229 @@ cv::Mat read_frame(const char* path)
     }
     cv::resize(frame, frame, { 1280, 720 }, 0, 0, cv::INTER_AREA);
     return frame;
+}
+
+bool mizuki_catalog(asst::Assistant& assistant, ReplayDevice& device, std::string_view expected)
+{
+    asst::RoguelikeTask roguelike(nullptr, &assistant);
+    roguelike.unattended = true;
+    if (!roguelike.set_params(
+            json::object { { "theme", "Mizuki" },
+                           { "mode", 0 },
+                           { "client_type", "YoStarKR" },
+                           { "unattended", true } })) {
+        return false;
+    }
+    auto& task = *roguelike.m_roguelike_task_ptr;
+    const auto route = task.m_next_override.find("Mizuki@Roguelike@IntegratedStrategies");
+    if (route == task.m_next_override.end() || route->second.front() != "UnattendedMizukiOverview") {
+        return false;
+    }
+    device.expected_click.reset();
+    if (expected == "select") {
+        device.expected_click = asst::Rect(420, 445, 336, 177);
+    }
+    else if (expected == "enter") {
+        device.expected_click = asst::Rect(623, 621, 142, 43);
+    }
+    if (expected == "exhausted") {
+        const int clicks = device.clicks;
+        const int swipes = device.swipes;
+        task.set_tasks(asst::Task.get("UnattendedMizukiOverview")->next)
+            .set_times_limit("UnattendedMizukiThemePan", 0)
+            .set_times_limit("UnattendedMizukiThemeCard", 0)
+            .set_task_delay(0);
+        task.set_retry_times(0);
+        assistant.ctrler()->set_unattended_task(20);
+        const bool failed = !task.run();
+        assistant.ctrler()->set_unattended_task(0);
+        return failed && device.clicks == clicks && device.swipes == swipes;
+    }
+    const bool should_click = device.expected_click.has_value();
+    device.allow_swipe = expected == "pan";
+    const int clicks = device.clicks;
+    const int swipes = device.swipes;
+    auto controller = assistant.ctrler();
+    controller->set_unattended_task(20);
+    task.set_retry_times(0);
+    asst::ProcessTask::ActionGuard guard;
+    const auto [status, hit] = task.find_and_run_task(asst::Task.get(route->second.front())->next, guard);
+    const bool ok = expected == "unknown" ? !hit || status == asst::ProcessTask::NodeStatus::TerminalScreen
+                    : expected == "blocked"
+                        ? controller->unattended_blocked()
+                        : status == asst::ProcessTask::NodeStatus::Success && hit && !controller->unattended_blocked();
+    const bool inputs = device.clicks == clicks + should_click && device.swipes == swipes + device.allow_swipe;
+    device.allow_swipe = false;
+    device.expected_click.reset();
+    controller->set_unattended_task(0);
+    return ok && inputs;
+}
+
+bool mizuki_battle_detail(asst::Assistant& assistant, ReplayDevice& device, bool cold, std::string_view expected)
+{
+    asst::RoguelikeTask roguelike(nullptr, &assistant);
+    roguelike.unattended = true;
+    if (!roguelike.set_params(
+            json::object { { "theme", "Mizuki" },
+                           { "mode", 0 },
+                           { "client_type", "YoStarKR" },
+                           { "unattended", true } })) {
+        return false;
+    }
+    auto& task = *roguelike.m_roguelike_task_ptr;
+    const std::string previous = cold ? "UnattendedMizukiEntry" : "Mizuki@Roguelike@ReturnToMap";
+    const auto route = task.m_next_override.find(previous);
+    const auto& candidates = route == task.m_next_override.end() ? asst::Task.get(previous)->next : route->second;
+    task.set_retry_times(0);
+    const int clicks = device.clicks;
+    const bool map_node = cold && expected == "map";
+    const bool allowed = expected == "matched";
+    if (map_node) {
+        device.expected_click = asst::Rect(329, 301, 126, 44);
+    }
+    else if (allowed) {
+        device.expected_click = asst::Rect(1062, 487, 156, 86);
+    }
+    auto controller = assistant.ctrler();
+    controller->set_unattended_task(21);
+    controller->set_unattended_anchor(previous);
+    asst::ProcessTask::ActionGuard guard;
+    const auto [status, hit] = task.find_and_run_task(candidates, guard);
+    const bool ok =
+        allowed ? hit && status == asst::ProcessTask::NodeStatus::Success &&
+                      hit->name == (cold ? "UnattendedMizukiBattleDetail" : "UnattendedMizukiBattleReenter") &&
+                      hit->next == std::vector<std::string> { cold ? "Mizuki@Roguelike@QuickFormation"
+                                                                   : "Mizuki@Roguelike@StartAction" }
+        : map_node
+            ? hit && hit->name == "Mizuki@Roguelike@StageCombatOps" && status == asst::ProcessTask::NodeStatus::Success
+            : !hit || controller->unattended_blocked() || status == asst::ProcessTask::NodeStatus::TerminalScreen;
+    device.expected_click.reset();
+    controller->set_unattended_task(0);
+    return ok && device.clicks == clicks + (allowed || map_node);
+}
+
+bool mizuki_transition(
+    asst::Assistant& assistant,
+    ReplayDevice& device,
+    const std::string& previous,
+    std::string_view expected,
+    const cv::Mat& next_frame = {})
+{
+    asst::RoguelikeTask roguelike(nullptr, &assistant);
+    roguelike.unattended = true;
+    if (!roguelike.set_params(
+            json::object { { "theme", "Mizuki" },
+                           { "mode", 0 },
+                           { "client_type", "YoStarKR" },
+                           { "unattended", true } })) {
+        return false;
+    }
+    auto& task = *roguelike.m_roguelike_task_ptr;
+    const auto route = task.m_next_override.find(previous);
+    const auto& candidates = route == task.m_next_override.end() ? asst::Task.get(previous)->next : route->second;
+    auto controller = assistant.ctrler();
+    controller->set_unattended_task(23);
+    controller->set_unattended_anchor(previous);
+    const int clicks = device.clicks;
+    if (expected == "reveal") {
+        device.expected_click = asst::Rect(1180, 15, 85, 60);
+    }
+    else if (expected == "map") {
+        device.expected_click = asst::Rect(781, 300, 127, 47);
+    }
+    task.set_retry_times(next_frame.empty() ? 0 : 1);
+    task.set_task_delay(0);
+    if (!next_frame.empty()) {
+        const int captures = device.captures;
+        device.before_capture = [&, captures] {
+            if (device.captures > captures + 1) {
+                device.frame = next_frame;
+            }
+        };
+    }
+    asst::ProcessTask::ActionGuard guard;
+    auto [status, hit] = task.find_and_run_task(candidates, guard);
+    if (hit && hit->algorithm == asst::AlgorithmType::JustReturn && hit->action == asst::ProcessTaskAction::DoNothing &&
+        status == asst::ProcessTask::NodeStatus::Success) {
+        std::tie(status, hit) = task.find_and_run_task(hit->next, guard);
+    }
+    bool ok = false;
+    if (expected == "unknown") {
+        ok = !hit && status == asst::ProcessTask::NodeStatus::RetryFailed;
+    }
+    else if (expected == "blocked") {
+        ok = controller->unattended_blocked() || status == asst::ProcessTask::NodeStatus::TerminalScreen;
+    }
+    else if (expected == "choose" && hit && hit->name == "UnattendedMizukiEncounterOptionsReady") {
+        const auto original = device.frame.clone();
+        const auto& confirm =
+            asst::TemplResource::get_instance().get_templ("Mizuki@Roguelike@StageEncounterLeaveConfirm.png");
+        int observations = 0;
+        device.before_capture = [&] {
+            device.frame = original.clone();
+            if (device.clicks == clicks) {
+                device.expected_click = asst::Rect(1175, 255, 100, 60);
+            }
+            else if (device.clicks == clicks + 1) {
+                const int y = ++observations == 1 ? 270 : 450;
+                confirm.copyTo(device.frame(cv::Rect(1100, y, confirm.cols, confirm.rows)));
+                device.expected_click = asst::Rect(1100, 450, confirm.cols, confirm.rows);
+            }
+            else {
+                device.frame = cv::Mat::zeros(original.size(), original.type());
+                device.expected_click.reset();
+            }
+        };
+        std::tie(status, hit) = task.find_and_run_task(hit->next, guard);
+        device.before_capture = {};
+        controller->set_unattended_task(0);
+        return hit && status == asst::ProcessTask::NodeStatus::Success && device.clicks == clicks + 2;
+    }
+    else if (hit && status == asst::ProcessTask::NodeStatus::Success) {
+        ok = expected == "reveal" ? hit->name.ends_with("UnattendedMizukiRecruitReveal")
+             : expected == "map"  ? hit->name == "Mizuki@Roguelike@StageEncounter"
+                                  : hit->name == "UnattendedMizukiEncounterOptionsReady";
+    }
+    const bool correct_clicks = device.clicks == clicks + device.expected_click.has_value();
+    device.expected_click.reset();
+    device.before_capture = {};
+    controller->set_unattended_task(0);
+    return ok && correct_clicks;
+}
+
+bool mizuki_start_recruit(
+    asst::Assistant& assistant,
+    ReplayDevice& device,
+    const cv::Mat& vouchers,
+    const cv::Mat& operators)
+{
+    asst::RoguelikeTask roguelike(nullptr, &assistant);
+    roguelike.unattended = true;
+    if (vouchers.empty() || operators.empty() ||
+        !roguelike.set_params(
+            json::object { { "theme", "Mizuki" },
+                           { "mode", 0 },
+                           { "core_char", "维什戴尔" },
+                           { "client_type", "YoStarKR" },
+                           { "unattended", true } })) {
+        return false;
+    }
+    auto& task = *roguelike.m_roguelike_task_ptr;
+    const int before = device.clicks;
+    device.before_capture = [&] {
+        device.frame = device.clicks == before ? vouchers : operators;
+    };
+    device.expected_click = asst::Rect(805, 320, 240, 120);
+    assistant.ctrler()->set_unattended_task(21);
+    task.set_retry_times(0);
+    asst::ProcessTask::ActionGuard guard;
+    const auto [status, hit] = task.find_and_run_task({ "Mizuki@Roguelike@RecruitMain" }, guard);
+    const bool ok = status == asst::ProcessTask::NodeStatus::Success && hit &&
+                    !assistant.ctrler()->unattended_blocked() && device.clicks == before + 1;
+    device.before_capture = {};
+    device.expected_click.reset();
+    assistant.ctrler()->set_unattended_task(0);
+    return ok;
 }
 
 bool synthetic_route(asst::Assistant& assistant, ReplayDevice& device, const char* atlas_path)
@@ -209,7 +433,7 @@ bool synthetic_route(asst::Assistant& assistant, ReplayDevice& device, const cha
     controller->set_unattended_task(17);
     controller->mark_unattended_battle_ended();
     controller->set_unattended_anchor("Mizuki@Roguelike@MissionCompletedFlag");
-    label(7, 480, 335, 250);
+    label(7, 28, 515, 250);
     if (!step("Mizuki@Roguelike@MissionCompletedFlag", "Mizuki@Roguelike@ClickToDrops", asst::Rect(625, 625, 12, 12))) {
         return false;
     }
@@ -392,6 +616,116 @@ int main(int argc, char** argv)
     assistant.ctrler()->set_unattended_task(0);
     bool all_ok = true;
     for (int i = 4; i < argc; i += 3) {
+        if (std::string_view(argv[i]) == "MizukiBattleDetail" || std::string_view(argv[i]) == "MizukiBattleReenter") {
+            device->frame = read_frame(argv[i + 2]);
+            const bool cold = std::string_view(argv[i]) == "MizukiBattleDetail";
+            const bool success = !device->frame.empty() && mizuki_battle_detail(assistant, *device, cold, argv[i + 1]);
+            std::cout << "PROBE " << argv[i] << " " << argv[i + 1] << " => " << (success ? "passed" : "failed")
+                      << std::endl;
+            all_ok &= success;
+            continue;
+        }
+        if (std::string_view(argv[i]) == "MizukiBattleChanged") {
+            const auto initial = read_frame(argv[i + 1]);
+            const auto changed = read_frame(argv[i + 2]);
+            if (initial.empty() || changed.empty()) {
+                return 2;
+            }
+            const int captures = device->captures;
+            device->before_capture = [&] {
+                device->frame = device->captures == captures + 1 ? initial : changed;
+            };
+            const bool success = mizuki_battle_detail(assistant, *device, false, "blocked");
+            device->before_capture = {};
+            std::cout << "PROBE MizukiBattleChanged => " << (success ? "passed" : "failed") << std::endl;
+            all_ok &= success;
+            continue;
+        }
+        if (std::string_view(argv[i]) == "MizukiVictory") {
+            device->frame = read_frame(argv[i + 2]);
+            device->expected_click = asst::Rect(630, 630, 1, 1);
+            const auto before = device->clicks;
+            auto controller = assistant.ctrler();
+            controller->set_unattended_task(22);
+            controller->set_unattended_anchor("Mizuki@Roguelike@MissionCompletedFlag");
+            const bool cold = std::string_view(argv[i + 1]) == "cold";
+            if (!cold) {
+                controller->mark_unattended_battle_ended();
+            }
+            const bool allowed = std::string_view(argv[i + 1]) == "matched";
+            asst::RoguelikeTask roguelike(nullptr, &assistant);
+            roguelike.unattended = true;
+            if (!roguelike.set_params(
+                    json::object { { "theme", "Mizuki" },
+                                   { "mode", 0 },
+                                   { "client_type", "YoStarKR" },
+                                   { "unattended", true } })) {
+                return 2;
+            }
+            auto& step = *roguelike.m_roguelike_task_ptr;
+            step.set_retry_times(0);
+            asst::ProcessTask::ActionGuard guard;
+            const auto [status, hit] =
+                step.find_and_run_task(step.m_next_override.at("Mizuki@Roguelike@MissionCompletedFlag"), guard);
+            const bool success =
+                (allowed ? hit && hit->name == "Mizuki@Roguelike@ClickToDrops" &&
+                               status == asst::ProcessTask::NodeStatus::Success
+                         : controller->unattended_blocked() || status == asst::ProcessTask::NodeStatus::TerminalScreen) &&
+                device->clicks == before + allowed;
+            std::cout << "PROBE MizukiVictory " << argv[i + 1] << " => " << (success ? "passed" : "failed")
+                      << std::endl;
+            device->expected_click.reset();
+            controller->set_unattended_task(0);
+            all_ok &= success;
+            continue;
+        }
+        const std::string test = argv[i];
+        if (test.starts_with("MizukiTransit")) {
+            const bool animate = test == "MizukiTransitAnimation";
+            const bool initial_recruit = test == "MizukiTransitStartRecruit";
+            const auto previous = test == "MizukiTransitMap"         ? "Mizuki@Roguelike@GetDropCompleted"
+                                  : test == "MizukiTransitVertical"  ? "Mizuki@Roguelike@StageVerticalConfirmEncounter"
+                                  : test == "MizukiTransitEncounter" ? "Mizuki@Roguelike@StageEncounterEnter"
+                                  : initial_recruit                  ? "Mizuki@StartExplore@Roguelike@ChooseOperConfirm"
+                                                                     : "Mizuki@Roguelike@ChooseOperConfirm";
+            device->frame = read_frame(argv[animate ? i + 1 : i + 2]);
+            const cv::Mat next = animate ? read_frame(argv[i + 2]) : cv::Mat {};
+            const bool success =
+                !device->frame.empty() && (!animate || !next.empty()) &&
+                mizuki_transition(assistant, *device, previous, animate ? "reveal" : argv[i + 1], next);
+            std::cout << "PROBE " << test << " => " << (success ? "passed" : "failed") << std::endl;
+            all_ok &= success;
+            continue;
+        }
+        if (std::string_view(argv[i]) == "MizukiCatalog") {
+            device->frame = read_frame(argv[i + 2]);
+            const bool success = !device->frame.empty() && mizuki_catalog(assistant, *device, argv[i + 1]);
+            std::cout << "PROBE MizukiCatalog " << argv[i + 1] << " => " << (success ? "passed" : "failed")
+                      << std::endl;
+            all_ok &= success;
+            continue;
+        }
+        if (std::string_view(argv[i]) == "MizukiCatalogChanged") {
+            const auto initial = read_frame(argv[i + 1]);
+            const auto changed = read_frame(argv[i + 2]);
+            if (initial.empty() || changed.empty()) {
+                return 2;
+            }
+            const int captures = device->captures;
+            device->before_capture = [&] { device->frame = device->captures == captures + 1 ? initial : changed; };
+            const bool success = mizuki_catalog(assistant, *device, "blocked");
+            device->before_capture = {};
+            std::cout << "PROBE MizukiCatalogChanged => " << (success ? "passed" : "failed") << std::endl;
+            all_ok &= success;
+            continue;
+        }
+        if (std::string_view(argv[i]) == "MizukiStartRecruit") {
+            const bool success =
+                mizuki_start_recruit(assistant, *device, read_frame(argv[i + 1]), read_frame(argv[i + 2]));
+            std::cout << "PROBE MizukiStartRecruit => " << (success ? "passed" : "failed") << std::endl;
+            all_ok &= success;
+            continue;
+        }
         if (std::string_view(argv[i]) == "RA4Queue") {
             const bool success = settlement_queue(assistant, *device, argv[i + 2], false) &&
                                  settlement_queue(assistant, *device, argv[i + 2], true);

@@ -74,22 +74,109 @@
         "fullMatch": true,
         "ocrReplace": [[" ", ""]],
         "text": ["작전성공", "작전완료", "MISSIONACCOMPLISHED"],
-        "roi": [100, 135, 1080, 435]
+        "roi": [8, 486, 460, 110]
     },
     "UnattendedMizukiEntry": {
         "algorithm": "JustReturn",
         "next": [
+            "UnattendedMizukiThemeCard",
+            "UnattendedMizukiThemePan",
             "Mizuki@Roguelike@StartExplore",
             "Mizuki@Roguelike@Continue",
             "UnattendedMizukiRewards",
             "Mizuki@Roguelike@GetDropCompleted",
             "UnattendedMizukiEncounter",
+            "UnattendedMizukiBattleDetail",
             "Mizuki@Roguelike@NextLevel",
             "Mizuki@Roguelike@StageCombatOps",
             "Mizuki@Roguelike@StageEncounter",
             "Mizuki@Roguelike@StageSafeHouse",
+            "UnattendedMizukiOverview",
+            "Mizuki@Roguelike@IntegratedStrategies",
             "Mizuki@Roguelike"
         ]
+    },
+    "UnattendedMizukiBattleDetail": {
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "ocrReplace": [[" ", ""]],
+        "text": ["적정보"],
+        "fullMatch": true,
+        "roi": [930, 335, 155, 80],
+        "action": "ClickSelf",
+        "postDelay": 500,
+        "next": ["Mizuki@Roguelike@QuickFormation"]
+    },
+    "UnattendedMizukiBattleReenter": {
+        "baseTask": "UnattendedMizukiBattleDetail",
+        "next": ["Mizuki@Roguelike@StartAction"]
+    },
+    "UnattendedMizukiMapFloor": {
+        "baseTask": "Mizuki@Roguelike@NextLevel",
+        "cache": false,
+        "roi": [470, 0, 340, 80]
+    },
+    "UnattendedMizukiBattleReadyButton": {
+        "cache": false,
+        "template": [
+            "Mizuki@Roguelike@StageCombatOpsEnter.png",
+            "Mizuki@Roguelike@StageEmergencyOpsEnter.png",
+            "Mizuki@Roguelike@StageDreadfulFoeEnter.png",
+            "Mizuki@Roguelike@StageDreadfulFoe-5Enter.png"
+        ],
+        "templThreshold": 0.9,
+        "roi": [1035, 395, 226, 234]
+    },
+    "UnattendedMizukiOverview": {
+        "baseTask": "Mizuki@Roguelike@PreSelectTheme",
+        "cache": false,
+        "fullMatch": true,
+        "text": ["모든테마보기"],
+        "next": ["UnattendedMizukiThemeCard#next"]
+    },
+    "UnattendedMizukiThemeCard": {
+        "cache": false,
+        "template": "UnattendedMizukiThemeCard.png",
+        "templThreshold": 0.88,
+        "maxTimes": 5,
+        "exceededNext": ["Mizuki@Roguelike@StartExplore", "Mizuki@Roguelike@Continue"],
+        "roi": [0, 490, 1280, 120],
+        "action": "ClickSelf",
+        "postDelay": 750,
+        "next": [
+            "UnattendedMizukiThemeCard",
+            "UnattendedMizukiThemePan",
+            "Mizuki@Roguelike@StartExplore",
+            "Mizuki@Roguelike@Continue"
+        ]
+    },
+    "UnattendedMizukiThemeSelected": {
+        "cache": false,
+        "template": "UnattendedMizukiThemeSelected.png",
+        "templThreshold": 0.88,
+        "roi": [55, 140, 410, 190]
+    },
+    "UnattendedMizukiThemePan": {
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "text": ["소장품"],
+        "fullMatch": true,
+        "ocrReplace": [["[ .]", ""]],
+        "roi": [1030, 179, 84, 52],
+        "action": "Swipe",
+        "specificRect": [180, 522, 28, 30],
+        "rectMove": [1000, 522, 28, 30],
+        "maxTimes": 5,
+        "exceededNext": ["Mizuki@Roguelike@StartExplore", "Mizuki@Roguelike@Continue"],
+        "postDelay": 750,
+        "next": ["UnattendedMizukiThemeCard#next"]
+    },
+    "UnattendedThemeEnterButton": {
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "ocrReplace": [[" ", ""]],
+        "text": ["테마진입"],
+        "roi": [0, 610, 1280, 58]
     },
     "UnattendedMizukiRewards": {
         "baseTask": "Mizuki@Roguelike@GetDropLeave",
@@ -99,10 +186,94 @@
     },
     "UnattendedMizukiEncounter": {
         "algorithm": "OcrDetect",
-        "text": ["사라진풍습"],
+        "text": ["사라진풍습", "해외수출"],
         "ocrReplace": [[" ", ""]],
         "fullMatch": true,
-        "roi": [86, 440, 520, 74],
+        "roi": [86, 435, 520, 110],
+        "next": ["UnattendedMizukiEncounterOptionsReady"]
+    },
+    "UnattendedMizukiAfterRecruit": {
+        "algorithm": "JustReturn",
+        "next": [
+            "UnattendedMizukiRecruitReveal",
+            "Mizuki@Roguelike@TraderRandomShopping",
+            "Mizuki@Roguelike@StageEncounterGiveUpRecruitConfirm",
+            "Mizuki@Roguelike@DropsFlag",
+            "Mizuki@Roguelike@RecruitOther"
+        ]
+    },
+    "UnattendedMizukiAfterStartRecruit": {
+        "algorithm": "JustReturn",
+        "next": [
+            "Start@UnattendedMizukiRecruitReveal",
+            "Mizuki@StartExplore@Roguelike@ChooseOperConfirmToGiveUp",
+            "Mizuki@StartExplore@Roguelike@RecruitOther",
+            "Mizuki@Roguelike@EnterAfterRecruit"
+        ]
+    },
+    "UnattendedMizukiRecruitReveal": {
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "fullMatch": true,
+        "text": ["VANGUARD", "GUARD", "DEFENDER", "SNIPER", "CASTER", "MEDIC", "SUPPORTER", "SPECIALIST"],
+        "roi": [170, 470, 615, 95],
+        "action": "ClickRect",
+        "specificRect": [1180, 15, 85, 60],
+        "postDelay": 600,
+        "next": [
+            "Mizuki@Roguelike@RecruitOther",
+            "Mizuki@Roguelike@TraderRandomShopping",
+            "Mizuki@Roguelike@StageTraderLeave",
+            "Mizuki@Roguelike@ChooseOperFlag",
+            "Mizuki@Roguelike@DiceConfirm",
+            "Mizuki@Roguelike@StageEncounterGiveUpRecruitConfirm",
+            "Mizuki@Roguelike@Stages#next",
+            "Mizuki@Roguelike@DropsFlag"
+        ]
+    },
+    "Start@UnattendedMizukiRecruitReveal": {
+        "baseTask": "UnattendedMizukiRecruitReveal",
+        "next": [
+            "Mizuki@StartExplore@Roguelike@RecruitOther",
+            "Mizuki@Roguelike@EnterAfterRecruit",
+            "Mizuki@Roguelike@NextLevel",
+            "Mizuki@Roguelike@NextLevel#next"
+        ]
+    },
+    "UnattendedMizukiRecruitName": {
+        "baseTask": "CharsNameOcrReplace",
+        "algorithm": "OcrDetect",
+        "cache": false,
+        "fullMatch": true,
+        "roi": [575, 463, 690, 118]
+    },
+    "UnattendedMizukiAfterReward": {
+        "algorithm": "JustReturn",
+        "next": [
+            "Mizuki@Roguelike@GetDrops#next",
+            "Mizuki@Roguelike@ChooseOperFlag",
+            "Mizuki@Roguelike@Stages#next",
+            "Mizuki@Roguelike@DropsFlag"
+        ]
+    },
+    "UnattendedMizukiAfterEncounterEnter": {
+        "algorithm": "JustReturn",
+        "next": ["Mizuki@Roguelike@StageVerticalConfirmEncounter", "UnattendedMizukiEncounterOptionsReady"]
+    },
+    "UnattendedMizukiAfterEncounterConfirm": {
+        "algorithm": "JustReturn",
+        "next": ["UnattendedMizukiEncounterOptionsReady", "Mizuki@Roguelike@StageEncounterEnter"]
+    },
+    "UnattendedMizukiEncounterOptionsReady": {
+        "cache": false,
+        "template": [
+            "Mizuki@Roguelike@StageEncounterOptionFree.png",
+            "Mizuki@Roguelike@StageEncounterOptionLeave.png",
+            "Mizuki@Roguelike@StageEncounterOptionUnknown.png",
+            "Mizuki@Roguelike@StageEncounterOptionWonderland.png"
+        ],
+        "templThreshold": 0.94,
+        "roi": [1080, 90, 200, 560],
         "next": ["Mizuki@Roguelike@StageEncounterJudgeOption"]
     },
     "UnattendedRA4Entry": {

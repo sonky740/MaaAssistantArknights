@@ -455,6 +455,7 @@ ProcessTask::NodeStatus ProcessTask::run_task(const HitDetail& hits, ActionGuard
         { "result", hits.reco_detail != nullptr ? *hits.reco_detail : json::object {} },
     };
 
+    m_action_handled = false;
     callback(AsstMsg::SubTaskStart, info);
     if (m_failure_requested) {
         return NodeStatus::InternalError;
@@ -470,14 +471,16 @@ ProcessTask::NodeStatus ProcessTask::run_task(const HitDetail& hits, ActionGuard
         return NodeStatus::Interrupted;
     }
 
-    if (task->pre_delay > 0 && task->action != ProcessTaskAction::DoNothing && task->action != ProcessTaskAction::Stop &&
-        !allow_direct_input()) {
+    if (!m_action_handled && task->pre_delay > 0 && task->action != ProcessTaskAction::DoNothing &&
+        task->action != ProcessTaskAction::Stop && !allow_direct_input()) {
         return m_terminal_detected ? NodeStatus::TerminalScreen : NodeStatus::InternalError;
     }
 
     // 根据任务的 action 执行任务
-    if (auto result = run_action(hits); result != NodeStatus::Success) {
-        return result;
+    if (!m_action_handled) {
+        if (auto result = run_action(hits); result != NodeStatus::Success) {
+            return result;
+        }
     }
 
     status()->set_number(Status::ProcessTaskLastTimePrefix + task_name, time(nullptr));

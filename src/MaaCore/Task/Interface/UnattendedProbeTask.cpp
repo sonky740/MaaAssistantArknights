@@ -56,6 +56,26 @@ bool asst::UnattendedProbeTask::run()
     if (!result) {
         return false;
     }
+    if (result->task_ptr->name == "UnattendedMizukiThemeCard") {
+        probe.set_tasks({ "UnattendedMizukiThemePan" });
+        if (!probe.analyze()) {
+            return false;
+        }
+    }
+    if (result->task_ptr->name == "UnattendedMizukiThemePan" || result->task_ptr->name == "UnattendedMizukiThemeCard") {
+        probe.set_tasks({ "UnattendedThemeEnterButton" });
+        if (!probe.analyze()) {
+            return false;
+        }
+    }
+    if (result->task_ptr->name == "UnattendedMizukiBattleDetail") {
+        for (const auto* name : { "UnattendedMizukiBattleReadyButton", "UnattendedMizukiMapFloor" }) {
+            probe.set_tasks({ name });
+            if (!probe.analyze()) {
+                return false;
+            }
+        }
+    }
     if (result->task_ptr->name == "UnattendedRA4Open") {
         probe.set_tasks({ "UnattendedOtherStageHeader" });
         if (probe.analyze()) {

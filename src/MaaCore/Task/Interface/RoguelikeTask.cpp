@@ -330,9 +330,35 @@ bool asst::RoguelikeTask::set_params(const json::value& params)
     }
     m_roguelike_task_ptr->set_tasks({ unattended ? "UnattendedMizukiEntry" : theme + "@Roguelike@Begin" });
 
+    if (theme == "Mizuki") {
+        // A successful input can leave its button visible until the next screen finishes animating.
+        for (const auto& [previous, observed] : {
+                 std::pair { "Mizuki@Roguelike@ChooseOperConfirm", "UnattendedMizukiAfterRecruit" },
+                 std::pair { "Mizuki@StartExplore@Roguelike@ChooseOperConfirm", "UnattendedMizukiAfterStartRecruit" },
+                 std::pair { "Mizuki@Roguelike@GetDropCompleted", "UnattendedMizukiAfterReward" },
+                 std::pair { "Mizuki@Roguelike@StageEncounterEnter", "UnattendedMizukiAfterEncounterEnter" },
+                 std::pair { "Mizuki@Roguelike@StageVerticalConfirmEncounter", "UnattendedMizukiAfterEncounterConfirm" } }) {
+            if (unattended) {
+                if (!m_roguelike_task_ptr->override_next(previous, { observed })) {
+                    return false;
+                }
+            }
+            else {
+                m_roguelike_task_ptr->remove_override_next(previous);
+            }
+        }
+    }
     if (unattended) {
         const auto entry = Task.get("UnattendedMizukiEntry");
         if (!entry) {
+            return false;
+        }
+        if (!m_roguelike_task_ptr->override_next(
+                "Mizuki@Roguelike@IntegratedStrategies",
+                { "UnattendedMizukiOverview", "Mizuki@Roguelike@IntegratedStrategies" })) {
+            return false;
+        }
+        if (!m_roguelike_task_ptr->override_next("Mizuki@Roguelike@ReturnToMap", { "UnattendedMizukiBattleReenter" })) {
             return false;
         }
         auto resume = entry->next;
@@ -342,6 +368,10 @@ bool asst::RoguelikeTask::set_params(const json::value& params)
         m_roguelike_task_ptr->override_next(
             "Mizuki@Roguelike@MissionCompletedFlag",
             { "UnattendedMizukiRewards", "Mizuki@Roguelike@GetDropCompleted", "Mizuki@Roguelike@ClickToDrops" });
+    }
+    else if (theme == "Mizuki") {
+        m_roguelike_task_ptr->remove_override_next("Mizuki@Roguelike@IntegratedStrategies");
+        m_roguelike_task_ptr->remove_override_next("Mizuki@Roguelike@ReturnToMap");
     }
 
     if (mode == RoguelikeMode::Investment) {

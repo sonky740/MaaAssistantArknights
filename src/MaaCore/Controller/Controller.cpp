@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Assistant.h"
+#include "Config/Miscellaneous/BattleDataConfig.h"
 #include "MaaUtils/NoWarningCV.hpp"
 
 #ifdef _MSC_VER
@@ -40,6 +41,7 @@
 #include "Common/AsstTypes.h"
 #include "Utils/Logger.hpp"
 #include "Vision/Miscellaneous/PipelineAnalyzer.h"
+#include "Vision/OCRer.h"
 
 asst::Controller::Controller(const AsstCallback& callback, Assistant* inst) :
     InstHelper(inst),
@@ -251,11 +253,47 @@ bool asst::Controller::allow_unattended_input(Rect* click_target)
         if (!screen) {
             return deny();
         }
-        if (anchor == "UnattendedPopupClose" || anchor == "UnattendedRA4MapCard" || anchor == "UnattendedRA4Prepare") {
+        if (anchor == "UnattendedPopupClose" || anchor == "UnattendedRA4MapCard" || anchor == "UnattendedRA4Prepare" ||
+            anchor == "Mizuki@Roguelike@StageEncounterLeaveConfirm") {
             if (!click_target) {
                 return deny();
             }
             *click_target = screen->rect;
+        }
+        if (anchor == "UnattendedMizukiRecruitReveal" || anchor == "Start@UnattendedMizukiRecruitReveal") {
+            const auto& names = BattleData.get_all_oper_names();
+            OCRer name(frame);
+            name.set_task_info("UnattendedMizukiRecruitName");
+            name.set_required({ names.begin(), names.end() });
+            if (names.empty() || !name.analyze()) {
+                return deny();
+            }
+        }
+        if (anchor == "UnattendedMizukiBattleDetail" || anchor == "UnattendedMizukiBattleReenter") {
+            const auto ready = match({ "UnattendedMizukiBattleReadyButton" });
+            if (!click_target || !ready || !match({ "UnattendedMizukiMapFloor" })) {
+                return deny();
+            }
+            *click_target = ready->rect;
+        }
+        if (anchor == "UnattendedMizukiThemePan" && !match({ "UnattendedThemeEnterButton" })) {
+            return deny();
+        }
+        if (anchor == "UnattendedMizukiThemeCard") {
+            if (!click_target || !match({ "UnattendedMizukiThemePan" }) || !match({ "UnattendedThemeEnterButton" })) {
+                return deny();
+            }
+            *click_target = screen->rect;
+            if (match({ "UnattendedMizukiThemeSelected" })) {
+                OCRer button(frame);
+                button.set_task_info("UnattendedThemeEnterButton");
+                button.set_roi(screen->rect.move({ 180, 78, 150, 62 }));
+                const auto result = button.analyze();
+                if (!result) {
+                    return deny();
+                }
+                *click_target = result->front().rect;
+            }
         }
         if ((anchor == "UnattendedRA4Open" || anchor == "RelaunchAnchor@RA@RA4-OpenConstruction") &&
             (match({ "UnattendedOtherStageHeader" }) || (!selected_ra4 && !match({ "UnattendedRA4Header" })))) {

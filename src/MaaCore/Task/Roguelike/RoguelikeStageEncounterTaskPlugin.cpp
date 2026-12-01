@@ -848,6 +848,9 @@ bool asst::RoguelikeStageEncounterTaskPlugin::select_option_with_confirmation(
                     return stop_selection(image, "confirmation still visible");
                 }
                 LogInfo << __FUNCTION__ << "Confirming option" << option_name;
+                if (ctrler()->unattended_active() && m_config->get_theme() == RoguelikeTheme::Mizuki) {
+                    ctrler()->set_unattended_anchor(confirm_task->name);
+                }
                 if (!ctrler()->click(confirmation->rect)) {
                     return stop_selection(image, "confirmation click failed");
                 }

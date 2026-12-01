@@ -36,6 +36,8 @@ public:
 
     virtual bool run() override;
 
+    void mark_action_handled() noexcept { m_action_handled = true; }
+
     void request_failure() noexcept { m_failure_requested = true; }
 
     bool failure_requested() const noexcept { return m_failure_requested; }
@@ -110,6 +112,7 @@ protected:
     ActionGuard m_action_guard;
     ClickHandler m_click_handler;
     TaskList m_begin_task_list;
+    bool m_action_handled = false;
     bool m_failure_requested = false;
     std::string m_pre_task_name;
     std::string m_last_task_name;

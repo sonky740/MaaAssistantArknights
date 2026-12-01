@@ -263,7 +263,11 @@ bool asst::RoguelikeCustomStartTaskPlugin::hijack_core_char()
               m_config->get_theme() + "@Roguelike@RecruitCloseGuide" });
         check.set_times_limit("Roguelike@ChooseOperFlag", 0);
         check.set_retry_times(0);
-        if (check.run()) {
+        if (check.run() && check.get_last_task_name().ends_with("@Roguelike@ChooseOperFlag")) {
+            // The class voucher opened the operator list during SubTaskStart.
+            if (auto parent = dynamic_cast<ProcessTask*>(m_task_ptr)) {
+                parent->mark_action_handled();
+            }
             return true; // 进入选择干员界面
         }
     }
