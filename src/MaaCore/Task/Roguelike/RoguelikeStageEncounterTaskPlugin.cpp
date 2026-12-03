@@ -45,16 +45,19 @@ asst::TaskPtr recognize_fixed_layout(
     const auto header_name = theme + "@Roguelike@StageEncounterFixedLayoutHeader";
     const auto header =
         asst::Task.is_explicit_task(header_name) ? asst::Task.get<asst::MatchTaskInfo>(header_name) : nullptr;
+    const auto leave_name = theme + "@Roguelike@StageEncounterFixedLayoutLeave";
+    const bool has_layout_leave = asst::Task.is_explicit_task(leave_name);
     std::vector<int> marker_y, header_y;
     bool has_leave = false;
     for (const auto& name : asst::Task.get(prefix + "s")->next) {
         if (!name.starts_with(prefix)) {
             continue;
         }
-        // The KR Sami Unknown template marks a header, above the clickable reward row.
+        // Some localized Unknown templates mark a header above the clickable row.
         const bool is_header = header && name == prefix + "Unknown";
+        const bool is_leave = name == prefix + "Leave";
         asst::MultiMatcher matcher(image);
-        matcher.set_task_info(is_header ? header : asst::Task.get(name));
+        matcher.set_task_info(is_header ? header : asst::Task.get(is_leave && has_layout_leave ? leave_name : name));
         if (const auto matches = matcher.analyze()) {
             for (const auto& match : *matches) {
                 if (is_header) {
@@ -64,10 +67,11 @@ asst::TaskPtr recognize_fixed_layout(
                     marker_y.push_back(match.rect.y + match.rect.height / 2);
                 }
             }
-            has_leave |= !matches->empty() && name == prefix + "Leave";
+            has_leave |= !matches->empty() && is_leave;
         }
     }
-    if ((marker_y.empty() && header_y.empty()) || (header_y.size() == 1 && !has_leave)) {
+    if ((marker_y.empty() && header_y.empty()) ||
+        (header_y.size() == 1 && !has_leave && theme != asst::RoguelikeTheme::Phantom)) {
         return nullptr;
     }
 

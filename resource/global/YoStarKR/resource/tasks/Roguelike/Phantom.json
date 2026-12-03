@@ -13,6 +13,24 @@
     "Phantom@Roguelike@SelectTheme": {
         "text": ["고성", "노트"]
     },
+    "Phantom@Roguelike@StageEncounterFixedLayoutHeader": {
+        "algorithm": "MatchTemplate",
+        "template": "Phantom@Roguelike@StageEncounterOptionUnknown.png",
+        "roi": [1100, 120, 180, 480],
+        "templThreshold": 0.95,
+        "nmsDistance": 45,
+        "rectMove": [0, 30, 0, 0]
+    },
+    "Phantom@Roguelike@StageEncounterFixedLayoutReward": {
+        "algorithm": "MatchTemplate",
+        "roi": [1140, 200, 140, 335],
+        "templThreshold": 0.9
+    },
+    "Phantom@Roguelike@StageEncounterFixedLayoutLeave": {
+        "baseTask": "Phantom@Roguelike@StageEncounterOptionLeave",
+        "template": "Phantom@Roguelike@StageEncounterOptionLeave.png",
+        "templThreshold": 0.9
+    },
     "Phantom@Roguelike@StageEncounterOptionUnknown": {
         "templThreshold": 0.95
     },

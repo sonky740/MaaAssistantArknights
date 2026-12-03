@@ -425,6 +425,31 @@ int main(int argc, char** argv)
             failures += !passed;
         }
     }
+    if (theme == "Phantom" && std::filesystem::path(argv[3]).filename() == "YoStarKR") {
+        const auto base = std::string(argv[3]) + "/resource/template/Roguelike/Phantom/Phantom@Roguelike@StageEncounter";
+        const auto header = cv::imread(base + "OptionUnknown.png");
+        const auto reward = cv::imread(base + "FixedLayoutReward.png");
+        if (header.empty() || reward.empty()) {
+            return 2;
+        }
+        for (const bool active : { false, true }) {
+            backend->reset({ 0, 0 });
+            backend->set_layout(theme, 1, 1, 0, {}, button);
+            header.copyTo(backend->page(cv::Rect(1102, 320, header.cols, header.rows)));
+            if (active) {
+                reward.copyTo(backend->page(cv::Rect(1168, 343, reward.cols, reward.rows)));
+            }
+            backend->pressed = backend->page.clone();
+            button.copyTo(backend->pressed(backend->confirmation_rect));
+            process_errors = 0;
+            const bool result = task.run();
+            const bool passed = result == active && backend->options == int(active) &&
+                                backend->confirms == int(active) && backend->followups == int(active) &&
+                                backend->unexpected == 0 && process_errors == int(!active);
+            std::cout << "Phantom KR single row active=" << active << " pass=" << passed << std::endl;
+            failures += !passed;
+        }
+    }
     if (theme == "Sami") {
         plugin->event = "鲍勃杂货店";
 
