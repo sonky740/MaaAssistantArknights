@@ -5,6 +5,7 @@
 
 #include "Config/Roguelike/RoguelikeStageEncounterConfig.h"
 #include "Config/TaskData.h"
+#include "Config/TemplResource.h"
 #include "Controller/Controller.h"
 #include "MaaUtils/ImageIo.h"
 #include "MaaUtils/NoWarningCV.hpp"
@@ -34,6 +35,14 @@ constexpr std::string_view BlackFlowContinueMapReadyTask = "BlackFlow@Roguelike@
 constexpr std::string_view BlackFlowContinueOptionsReadyTask = "BlackFlow@Roguelike@StageEncounterContinueOptionsReady";
 constexpr std::string_view BlackFlowTitleOcrTask = "BlackFlow@Roguelike@StageEncounterOcr";
 constexpr std::string_view EncounterLoadingCompletedTask = "Roguelike@StageEncounterLoadingCompleted";
+constexpr char PhantomLayoutHeader[] = "Phantom@Roguelike@StageEncounterFixedLayoutHeader";
+constexpr char PhantomLayoutLeave[] = "Phantom@Roguelike@StageEncounterFixedLayoutLeave";
+constexpr std::string_view PhantomBanquet = "赴宴";
+
+bool in_option_row(int y, const asst::Rect& row)
+{
+    return row.y <= y && y < row.y + row.height;
+}
 
 asst::TaskPtr recognize_fixed_layout(
     const std::string& theme,
@@ -144,6 +153,114 @@ asst::TaskPtr recognize_fixed_layout(
     auto result = std::make_shared<asst::TaskInfo>(*complete);
     result->specific_rect = { common_target.x, common_target.y, common_target.width, common_target.height };
     return result;
+}
+
+std::optional<std::pair<asst::Rect, asst::Rect>> find_phantom_encounter_headers(const cv::Mat& image)
+{
+    const auto header = asst::Task.get<asst::MatchTaskInfo>(PhantomLayoutHeader);
+    if (!header) {
+        return std::nullopt;
+    }
+    asst::MultiMatcher matcher(image);
+    matcher.set_task_info(header);
+    auto matches = matcher.analyze();
+    if (!matches || matches->size() != 2) {
+        return std::nullopt;
+    }
+    std::ranges::sort(*matches, {}, [](const auto& match) { return match.rect.y; });
+    const auto& upper = matches->front().rect;
+    const auto& lower = matches->back().rect;
+    const auto upper_row = asst::Task.get("Phantom@Roguelike@OptionChoose2-1")->specific_rect;
+    const auto lower_row = asst::Task.get("Phantom@Roguelike@OptionChoose2-2")->specific_rect;
+    if (!in_option_row(upper.y + header->rect_move.y, upper_row) ||
+        !in_option_row(lower.y + header->rect_move.y, lower_row)) {
+        return std::nullopt;
+    }
+    return std::pair { upper, lower };
+}
+
+std::optional<size_t> choose_phantom_encounter_option(const cv::Mat& image)
+{
+    const auto headers = find_phantom_encounter_headers(image);
+    const auto leave_task = asst::Task.get<asst::MatchTaskInfo>(PhantomLayoutLeave);
+    if (!headers || !leave_task) {
+        return std::nullopt;
+    }
+    const auto& [upper, lower] = *headers;
+
+    const auto cost = asst::make_roi(image, asst::Rect { 940, 280, 200, 41 });
+    const auto red_cost_pixels = std::count_if(cost.begin<cv::Vec3b>(), cost.end<cv::Vec3b>(), [](const auto& pixel) {
+        return pixel[2] > 95 && pixel[2] - pixel[1] > 45 && pixel[2] - pixel[0] > 45;
+    });
+    const bool cost_unavailable = red_cost_pixels >= 20;
+
+    // Normalized template scores alone cannot tell a dimmed option from an enabled one.
+    const auto brightness = [&](const asst::Rect& rect) {
+        const auto mean = cv::mean(asst::make_roi(image, rect));
+        return (mean[0] + mean[1] + mean[2]) / 3;
+    };
+    constexpr double MinEnabledBrightness = 70;
+    const auto upper_brightness = brightness(upper);
+    if (upper_brightness >= MinEnabledBrightness) {
+        return cost_unavailable ? std::nullopt : std::optional<size_t> { 1 };
+    }
+    const auto lower_brightness = brightness(lower);
+    if (!cost_unavailable || lower_brightness < MinEnabledBrightness || 2 * upper_brightness >= lower_brightness) {
+        return std::nullopt;
+    }
+    asst::Matcher leave(image);
+    leave.set_task_info(leave_task);
+    leave.set_roi({ 1100, 395, 180, 90 });
+    const auto exit = leave.analyze();
+    const auto lower_row = asst::Task.get("Phantom@Roguelike@OptionChoose2-2")->specific_rect;
+    if (!exit || !in_option_row(exit->rect.y + exit->rect.height / 2, lower_row)) {
+        return std::nullopt;
+    }
+    return 2;
+}
+
+struct BanquetPage
+{
+    bool choices_ready = false;
+    std::optional<asst::Rect> popup_close;
+};
+
+BanquetPage recognize_phantom_banquet_page(const cv::Mat& image)
+{
+    const auto title_task = asst::Task.get<asst::OcrTaskInfo>("Phantom@Roguelike@StageEncounterOcr");
+    const auto close_task = asst::Task.get<asst::MatchTaskInfo>("Phantom@Roguelike@CloseInterview");
+    const auto header = asst::Task.get<asst::MatchTaskInfo>(PhantomLayoutHeader);
+    const auto templates_available = [](const auto& task) {
+        return task && !task->templ_names.empty() && std::ranges::all_of(task->templ_names, [](const auto& name) {
+                   return !asst::TemplResource::get_instance().get_templ(name).empty();
+               });
+    };
+    if (!title_task || !templates_available(close_task) || !templates_available(header)) {
+        return {};
+    }
+
+    asst::OCRer title(image);
+    title.set_task_info(title_task);
+    title.set_required({ std::string(PhantomBanquet) });
+    if (!title.analyze()) {
+        return {};
+    }
+
+    const bool has_rows = find_phantom_encounter_headers(image).has_value();
+    asst::Matcher close(image);
+    close.set_task_info(close_task);
+    const auto popup = close.analyze();
+    if (has_rows) {
+        return { .choices_ready = !popup };
+    }
+    if (popup) {
+        asst::Matcher any_row(image);
+        any_row.set_task_info(header);
+        if (!any_row.analyze()) {
+            return { .popup_close = popup->rect };
+        }
+    }
+    return {};
 }
 }
 
@@ -267,6 +384,21 @@ std::optional<std::string> asst::RoguelikeStageEncounterTaskPlugin::handle_singl
     }
 
     size_t choose_option = process_task(event, special_val);
+    const bool verify_phantom_leave =
+        theme == RoguelikeTheme::Phantom && event.leave_if_disabled && event.option_num == 2 && choose_option == 1 &&
+        Task.is_explicit_task(PhantomLayoutHeader) && Task.is_explicit_task(PhantomLayoutLeave);
+    if (verify_phantom_leave) {
+        const auto choice = choose_phantom_encounter_option(image);
+        if (!choice) {
+            if (auto* task = dynamic_cast<ProcessTask*>(m_task_ptr); task && !need_exit()) {
+                task->request_failure();
+                LogError << "Phantom encounter choice is unrecognized" << event.name;
+                save_img(image, "unrecognized Phantom choice");
+            }
+            return std::nullopt;
+        }
+        choose_option = *choice;
+    }
     Log.info("Event:", event.name, "special_val", special_val, "choose option", choose_option);
 
     // 连续单选项事件会按页重复进入本函数，同一事件只向界面报告一次。
@@ -346,6 +478,18 @@ std::optional<std::string> asst::RoguelikeStageEncounterTaskPlugin::handle_singl
 
     if (theme != RoguelikeTheme::Sarkaz) {
         auto option = Task.get(click_option_task_name(choose_option, event.option_num));
+        const bool verify_phantom_banquet = theme == RoguelikeTheme::Phantom && event.name == PhantomBanquet &&
+                                            Task.is_explicit_task(PhantomLayoutHeader);
+        if (verify_phantom_banquet && !prepare_phantom_banquet(image)) {
+            if (auto* task = dynamic_cast<ProcessTask*>(m_task_ptr); task && !need_exit()) {
+                task->request_failure();
+                LogError << "Phantom Banquet choices did not appear";
+                if (!image.empty()) {
+                    save_img(image, "Phantom Banquet choices unavailable");
+                }
+            }
+            return std::nullopt;
+        }
         if (!event.fallback_choices.empty()) {
             image = get_event_image();
             option = image.empty() ? nullptr : recognize_fixed_layout(theme, image, event, choose_option);
@@ -362,8 +506,11 @@ std::optional<std::string> asst::RoguelikeStageEncounterTaskPlugin::handle_singl
         }
         const bool verify_retry = !event.fallback_choices.empty() &&
                                   Task.is_explicit_task(theme + "@Roguelike@StageEncounterFixedLayoutHeader");
-        if (option &&
-            select_option_with_confirmation(choose_option - 1, option, image, verify_retry ? &event : nullptr)) {
+        if (option && select_option_with_confirmation(
+                          choose_option - 1,
+                          option,
+                          image,
+                          verify_phantom_leave || verify_phantom_banquet || verify_retry ? &event : nullptr)) {
             return next_event(event);
         }
         return std::nullopt;
@@ -799,6 +946,7 @@ bool asst::RoguelikeStageEncounterTaskPlugin::select_option_with_confirmation(
     }
     const auto confirm_task = Task.get(m_config->get_theme() + "@Roguelike@StageEncounterLeaveConfirm");
     const std::string& option_name = fixed_option ? fixed_option->name : m_option_list[index].text;
+    const bool verify_phantom_banquet = fixed_event && fixed_event->name == PhantomBanquet;
     cv::Mat fixed_option_image;
     bool had_hp = false;
     auto next_click = Clock::time_point {};
@@ -837,7 +985,8 @@ bool asst::RoguelikeStageEncounterTaskPlugin::select_option_with_confirmation(
             }
         }
 
-        if (fixed_option && !confirmation && (option_clicks == 0 || had_hp)) {
+        // A collection popup hides HP too. Banquet is complete only after its confirmation.
+        if (fixed_option && !verify_phantom_banquet && !confirmation && (option_clicks == 0 || had_hp)) {
             Matcher hp_flag(image);
             hp_flag.set_task_info("Roguelike@HpFlag");
             had_hp = hp_flag.analyze().has_value();
@@ -846,6 +995,10 @@ bool asst::RoguelikeStageEncounterTaskPlugin::select_option_with_confirmation(
             }
         }
         if (confirmation) {
+            if (verify_phantom_banquet &&
+                !in_option_row(confirmation->rect.y + confirmation->rect.height / 2, fixed_option->specific_rect)) {
+                return stop_selection(image, "Phantom Banquet confirmation is outside the selected row");
+            }
             if (confirmation_clicks == 0 || observed_at >= next_click) {
                 // 最后一次点击也先观察完整一轮，确认提前消失时仍按成功处理。
                 if (confirmation_clicks >= std::min(MaxClicks, confirm_task->max_times)) {
@@ -872,7 +1025,17 @@ bool asst::RoguelikeStageEncounterTaskPlugin::select_option_with_confirmation(
                     fixed_option_image = make_roi(image, roi).clone();
                 }
                 else {
-                    if (fixed_event) {
+                    if (fixed_event && fixed_event->leave_if_disabled) {
+                        if (choose_phantom_encounter_option(image) != index + 1) {
+                            return stop_selection(image, "Phantom encounter choice changed");
+                        }
+                    }
+                    else if (verify_phantom_banquet) {
+                        if (!recognize_phantom_banquet_page(image).choices_ready) {
+                            return stop_selection(image, "Phantom Banquet choices changed");
+                        }
+                    }
+                    else if (fixed_event) {
                         const auto current =
                             recognize_fixed_layout(m_config->get_theme(), image, *fixed_event, index + 1);
                         if (!current || current->name != fixed_option->name || current->specific_rect != roi) {
@@ -952,6 +1115,31 @@ bool asst::RoguelikeStageEncounterTaskPlugin::click_analyzed_option(size_t index
         header_rect.y + header_rect.height / 2,
     };
     return ctrler()->click(click_point);
+}
+
+bool asst::RoguelikeStageEncounterTaskPlugin::prepare_phantom_banquet(cv::Mat& image)
+{
+    constexpr int MaxObservations = 6;
+    bool closed_popup = false;
+    for (int attempt = 0; attempt < MaxObservations && !image.empty() && !need_exit(); ++attempt) {
+        const auto page = recognize_phantom_banquet_page(image);
+        if (page.choices_ready) {
+            return true;
+        }
+        if (page.popup_close && !closed_popup && attempt + 1 < MaxObservations) {
+            if (need_exit() || !ctrler()->click(*page.popup_close)) {
+                return false;
+            }
+            closed_popup = true;
+            Log.info("Closed collection detail over Phantom Banquet");
+        }
+        // The generic close task can route away before the encounter choices return.
+        if (attempt + 1 == MaxObservations || !sleep(400)) {
+            break;
+        }
+        image = capture_encounter_image();
+    }
+    return false;
 }
 
 cv::Mat asst::RoguelikeStageEncounterTaskPlugin::capture_encounter_image()

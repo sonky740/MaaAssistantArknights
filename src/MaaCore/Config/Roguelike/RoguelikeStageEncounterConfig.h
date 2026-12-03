@@ -59,6 +59,7 @@ public:
         std::vector<ChoiceRequire> choice_require;
         std::string next_event;
         bool continue_single_option = false;
+        bool leave_if_disabled = false;
         std::unordered_map<std::string, std::string> option_tasks;
 
         std::vector<std::pair<size_t, size_t>>

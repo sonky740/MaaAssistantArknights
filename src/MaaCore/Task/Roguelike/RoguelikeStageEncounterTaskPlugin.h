@@ -70,6 +70,7 @@ private:
         cv::Mat first_image = {},
         const Config::RoguelikeEvent* fixed_event = nullptr);
     bool click_analyzed_option(size_t index);
+    bool prepare_phantom_banquet(cv::Mat& image);
     cv::Mat capture_encounter_image();
     cv::Mat get_event_image();
     void report_selected_option(

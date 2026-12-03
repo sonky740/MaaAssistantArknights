@@ -39,17 +39,20 @@
         {
             "name": "迷幻烛火",
             "option_num": 2,
-            "choose": 1
+            "choose": 1,
+            "leave_if_disabled": true
         },
         {
             "name": "哥伦比亚酒商",
             "option_num": 2,
-            "choose": 1
+            "choose": 1,
+            "leave_if_disabled": true
         },
         {
             "name": "锡人",
             "option_num": 2,
-            "choose": 1
+            "choose": 1,
+            "leave_if_disabled": true
         },
         {
             "name": "猩红舞会",
@@ -59,7 +62,8 @@
         {
             "name": "剧目需求",
             "option_num": 2,
-            "choose": 1
+            "choose": 1,
+            "leave_if_disabled": true
         },
         {
             "name": "狂舞之人",

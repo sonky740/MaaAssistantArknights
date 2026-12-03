@@ -54,6 +54,7 @@ bool asst::RoguelikeStageEncounterConfig::parse(const json::value& json)
             return false;
         }
         event.next_event = event_json.get("next_event", "");
+        event.leave_if_disabled = event_json.get("leave_if_disabled", false);
         if (const auto option_tasks = event_json.find("option_tasks"); option_tasks) {
             if (theme != RoguelikeTheme::BlackFlow || !option_tasks->is_object()) {
                 LogError << "Encounter option_tasks requires a BlackFlow event and an object";

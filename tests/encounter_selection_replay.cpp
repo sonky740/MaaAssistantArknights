@@ -19,7 +19,10 @@ enum class Fault
     OptionFailed,
     ConfirmationFailed,
     DirectTransition,
-    NoAnchors
+    NoAnchors,
+    CollectionDetailStuck,
+    CollectionDetailDifferentPage,
+    CollectionDetailReopened,
 };
 
 struct Scenario
@@ -109,22 +112,38 @@ public:
         current = scenario;
         saw_failed_reconnect = false;
         showing_confirmation = false;
+        showing_collection_detail = false;
+        collection_closes = 0;
         options = confirms = followups = unexpected = frames_after_click = 0;
         previous_options = previous_confirms = 0;
     }
 
     bool screencap(cv::Mat& image, bool reconnect) override
     {
+        if (!first_capture.empty()) {
+            first_capture.copyTo(image);
+            first_capture.release();
+            return true;
+        }
         if (options > 0 && current.fault == Fault::CaptureFailed) {
             saw_failed_reconnect |= reconnect;
             return false;
         }
         showing_confirmation = false;
+        showing_collection_detail =
+            !collection_detail.empty() && (collection_closes == 0 || current.fault == Fault::CollectionDetailStuck ||
+                                           (options > 0 && current.fault == Fault::CollectionDetailReopened));
+        if (showing_collection_detail) {
+            collection_detail.copyTo(image);
+            return true;
+        }
         // A confirmation can first appear on a later screenshot after the last allowed click.
         if (options > 0 && current.fault == Fault::DirectTransition) {
             dialogue.copyTo(image);
         }
-        else if (current.fault == Fault::NoAnchors || (options > 0 && current.fault == Fault::ChangedPage)) {
+        else if (
+            current.fault == Fault::NoAnchors || current.fault == Fault::CollectionDetailDifferentPage ||
+            (options > 0 && current.fault == Fault::ChangedPage)) {
             other_page.copyTo(image);
         }
         else if (
@@ -146,6 +165,14 @@ public:
     bool click(const asst::Point& point) override
     {
         const cv::Point p(point.x, point.y);
+        if (showing_collection_detail) {
+            if (!cv::Rect(620, 450, 40, 40).contains(p)) {
+                ++unexpected;
+                return false;
+            }
+            ++collection_closes;
+            return true;
+        }
         if (showing_confirmation) {
             if (!confirmation_rect.contains(p)) {
                 ++unexpected;
@@ -206,13 +233,15 @@ public:
     asst::RoguelikeEncounterOptionAnalyzer::Option option;
     bool saw_failed_reconnect = false;
     int options = 0, confirms = 0, followups = 0, unexpected = 0;
+    int collection_closes = 0;
 
 private:
     const std::string uuid = "offline";
-    cv::Mat page, pressed, other_page, dialogue;
+    cv::Mat page, pressed, other_page, dialogue, collection_detail, first_capture;
     cv::Rect option_rect, confirmation_rect;
     Scenario current {};
     bool showing_confirmation = false;
+    bool showing_collection_detail = false;
     int frames_after_click = 0;
     int previous_options = 0, previous_confirms = 0;
 };
@@ -224,6 +253,9 @@ public:
 
     bool _run() override
     {
+        if (use_initial_ocr) {
+            return RoguelikeStageEncounterTaskPlugin::_run();
+        }
         for (int page = 0; page < pages; ++page) {
             if (!event.empty()) {
                 handle_single_event(event);
@@ -240,12 +272,13 @@ public:
 
     std::string event;
     int pages = 1;
+    bool use_initial_ocr = false;
 };
 
 int main(int argc, char** argv)
 {
-    if ((argc != 6 && argc != 10 && argc != 11) || !AsstSetUserDir(argv[1]) || !AsstLoadResource(argv[2]) ||
-        !AsstLoadResource(argv[3])) {
+    if ((argc != 6 && argc != 8 && argc != 10 && argc != 11) || !AsstSetUserDir(argv[1]) ||
+        !AsstLoadResource(argv[2]) || !AsstLoadResource(argv[3])) {
         return 2;
     }
     const std::string theme = argv[4];
@@ -286,6 +319,72 @@ int main(int argc, char** argv)
         return 2;
     }
     task.set_tasks({ trigger }).set_task_delay(0);
+    if (argc == 8) {
+        const auto choice_page = cv::imread(argv[6]);
+        const auto detail_page = cv::imread(argv[7]);
+        const auto expected = asst::Task.get("Phantom@Roguelike@OptionChoose2-2");
+        if (theme != "Phantom" || !expected || choice_page.size() != cv::Size(1280, 720) ||
+            detail_page.size() != cv::Size(1280, 720)) {
+            return 2;
+        }
+        plugin->use_initial_ocr = true;
+        backend->page = choice_page;
+        const auto rect = expected->specific_rect;
+        backend->option_rect = { rect.x, rect.y, rect.width, rect.height };
+        const cv::Rect close_rect(620, 450, 40, 40);
+        auto unrelated = backend->other_page.clone();
+        detail_page(close_rect).copyTo(unrelated(close_rect));
+        auto partial = detail_page.clone();
+        const cv::Rect upper_header(1100, 212, 180, 48);
+        choice_page(upper_header).copyTo(partial(upper_header));
+        backend->other_page = choice_page.clone();
+        backend->other_page(cv::Rect(100, 455, 75, 40)).setTo(cv::Scalar::all(0));
+
+        struct BanquetScenario
+        {
+            std::string_view name;
+            cv::Mat detail;
+            Fault fault;
+            int closes;
+            bool selects;
+            bool show_title_first = false;
+            bool option_only = false;
+            bool unrelated_confirmation = false;
+        };
+
+        int failures = 0;
+        const std::vector<BanquetScenario> cases {
+            { "ready", {}, Fault::None, 0, true },
+            { "detail-closed", detail_page, Fault::None, 1, true },
+            { "detail-stuck", detail_page, Fault::CollectionDetailStuck, 1, false },
+            { "rows-without-title", detail_page, Fault::CollectionDetailDifferentPage, 1, false },
+            { "unrelated-close", unrelated, Fault::None, 0, false, true },
+            { "partial-rows-with-close", partial, Fault::None, 0, false },
+            { "detail-reopened-after-choice", detail_page, Fault::CollectionDetailReopened, 1, false, false, true },
+            { "confirm-outside-choice", {}, Fault::None, 0, false, false, true, true },
+        };
+        for (const auto& scenario : cases) {
+            backend->reset({ 0, 0, scenario.fault });
+            backend->collection_detail = scenario.detail;
+            backend->first_capture = scenario.show_title_first ? choice_page : cv::Mat {};
+            backend->confirmation_rect.y =
+                scenario.unrelated_confirmation ? 190 : rect.y + (rect.height - button.rows) / 2;
+            backend->pressed = choice_page.clone();
+            button.copyTo(backend->pressed(backend->confirmation_rect));
+            process_errors = 0;
+            const bool result = task.run();
+            const bool passed = result == scenario.selects && backend->collection_closes == scenario.closes &&
+                                backend->options == int(scenario.selects || scenario.option_only) &&
+                                backend->confirms == int(scenario.selects) &&
+                                backend->followups == int(scenario.selects) && backend->unexpected == 0 &&
+                                process_errors == int(!scenario.selects);
+            std::cout << "Phantom Banquet " << scenario.name << " closes=" << backend->collection_closes
+                      << " options=" << backend->options << " confirms=" << backend->confirms
+                      << " unexpected=" << backend->unexpected << " pass=" << passed << std::endl;
+            failures += !passed;
+        }
+        return failures != 0;
+    }
     // External captures exercise the real selection policy and layout against a simulated confirmation.
     if (argc >= 10) {
         const bool force_blocked_row = argc == 11 && std::string_view(argv[10]) == "blocked";
@@ -447,6 +546,54 @@ int main(int argc, char** argv)
                                 backend->confirms == int(active) && backend->followups == int(active) &&
                                 backend->unexpected == 0 && process_errors == int(!active);
             std::cout << "Phantom KR single row active=" << active << " pass=" << passed << std::endl;
+            failures += !passed;
+        }
+
+        plugin->event = "锡人";
+        const auto leave = cv::imread(
+            std::string(argv[2]) +
+            "/resource/template/Roguelike/Phantom/Phantom@Roguelike@StageEncounterOptionLeave.png");
+        if (leave.empty()) {
+            return 2;
+        }
+        cv::Mat dimmed_header;
+        header.convertTo(dimmed_header, -1, 0.33);
+
+        struct CostScenario
+        {
+            bool upper_enabled, lower_enabled, red_cost, has_leave;
+            int choice, missed_options;
+        };
+
+        for (const auto scenario : std::vector<CostScenario> { { true, true, false, true, 1, 0 },
+                                                               { false, true, true, true, 2, 0 },
+                                                               { false, true, true, true, 2, 1 },
+                                                               { false, true, true, false, 0, 0 },
+                                                               { false, false, true, true, 0, 0 },
+                                                               { true, true, true, true, 0, 0 },
+                                                               { false, true, false, true, 0, 0 } }) {
+            backend->reset({ scenario.missed_options, 0 });
+            backend->set_layout(theme, 2, std::max(1, scenario.choice), 0, {}, button);
+            (scenario.upper_enabled ? header : dimmed_header)
+                .copyTo(backend->page(cv::Rect(1102, 247, header.cols, header.rows)));
+            (scenario.lower_enabled ? header : dimmed_header)
+                .copyTo(backend->page(cv::Rect(1102, 392, header.cols, header.rows)));
+            if (scenario.red_cost) {
+                cv::putText(backend->page, "2", { 990, 306 }, cv::FONT_HERSHEY_SIMPLEX, 0.8, { 20, 20, 180 }, 2);
+            }
+            if (scenario.has_leave) {
+                leave.copyTo(backend->page(cv::Rect(1150, 405, leave.cols, leave.rows)));
+            }
+            backend->pressed = backend->page.clone();
+            button.copyTo(backend->pressed(backend->confirmation_rect));
+            process_errors = 0;
+            const bool result = task.run();
+            const bool expected = scenario.choice != 0;
+            const bool passed = result == expected && backend->options == int(expected) + scenario.missed_options &&
+                                backend->confirms == int(expected) && backend->followups == int(expected) &&
+                                backend->unexpected == 0 && process_errors == int(!expected);
+            std::cout << "Phantom KR cost choice=" << scenario.choice << " retry=" << scenario.missed_options
+                      << " pass=" << passed << std::endl;
             failures += !passed;
         }
     }
