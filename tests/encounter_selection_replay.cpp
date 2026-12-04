@@ -404,6 +404,10 @@ int main(int argc, char** argv)
         }
         const auto rect = expected->specific_rect;
         backend->option_rect = { rect.x, rect.y, rect.width, rect.height };
+        if (theme == "Phantom" && plugin->event == "鼠胆神偷") {
+            plugin->use_initial_ocr = !force_blocked_row;
+            backend->confirmation_rect.y = std::string_view(argv[9]) == "3" ? 428 : 138;
+        }
         backend->pressed = backend->page.clone();
         button.copyTo(backend->pressed(backend->confirmation_rect));
         backend->reset({ 0, 0 });
@@ -549,7 +553,6 @@ int main(int argc, char** argv)
             failures += !passed;
         }
 
-        plugin->event = "锡人";
         const auto leave = cv::imread(
             std::string(argv[2]) +
             "/resource/template/Roguelike/Phantom/Phantom@Roguelike@StageEncounterOptionLeave.png");
@@ -563,37 +566,79 @@ int main(int argc, char** argv)
         {
             bool upper_enabled, lower_enabled, red_cost, has_leave;
             int choice, missed_options;
+            int rows = 2;
+            bool middle_visible = true;
+            int leave_y = 0;
+            bool wrong_confirmation = false;
+            Fault fault = Fault::None;
         };
 
-        for (const auto scenario : std::vector<CostScenario> { { true, true, false, true, 1, 0 },
-                                                               { false, true, true, true, 2, 0 },
-                                                               { false, true, true, true, 2, 1 },
-                                                               { false, true, true, false, 0, 0 },
-                                                               { false, false, true, true, 0, 0 },
-                                                               { true, true, true, true, 0, 0 },
-                                                               { false, true, false, true, 0, 0 } }) {
-            backend->reset({ scenario.missed_options, 0 });
-            backend->set_layout(theme, 2, std::max(1, scenario.choice), 0, {}, button);
+        const std::vector<CostScenario> scenarios {
+            { true, true, false, true, 1, 0 },
+            { false, true, true, true, 2, 0 },
+            { false, true, true, true, 2, 1 },
+            { false, true, true, false, 0, 0 },
+            { false, false, true, true, 0, 0 },
+            { true, true, true, true, 0, 0 },
+            { false, true, false, true, 0, 0 },
+            { true, true, true, true, 1, 0, 3 },
+            { false, true, true, true, 3, 0, 3 },
+            { false, true, true, true, 3, 1, 3 },
+            { false, true, true, false, 0, 0, 3 },
+            { false, false, true, true, 0, 0, 3 },
+            { false, true, false, true, 0, 0, 3 },
+            { false, true, true, true, 0, 0, 3, false },
+            { false, true, true, true, 0, 0, 3, true, 333 },
+            { false, true, true, true, 0, 0, 3, true, 465 },
+            { false, true, true, true, 3, 0, 3, true, 0, true },
+            { false, true, true, true, 3, 0, 3, true, 0, false, Fault::DirectTransition },
+        };
+        for (const auto scenario : scenarios) {
+            const bool three_rows = scenario.rows == 3;
+            plugin->event = three_rows ? "鼠胆神偷" : "锡人";
+            backend->reset({ scenario.missed_options, 0, scenario.fault });
+            backend->set_layout(theme, scenario.rows, std::max(1, scenario.choice), 0, {}, button);
             (scenario.upper_enabled ? header : dimmed_header)
-                .copyTo(backend->page(cv::Rect(1102, 247, header.cols, header.rows)));
+                .copyTo(backend->page(cv::Rect(1102, three_rows ? 175 : 247, header.cols, header.rows)));
+            if (three_rows && scenario.middle_visible) {
+                header.copyTo(backend->page(cv::Rect(1102, 320, header.cols, header.rows)));
+                cv::putText(backend->page, "1", { 990, 380 }, cv::FONT_HERSHEY_SIMPLEX, 0.8, { 20, 20, 180 }, 2);
+            }
             (scenario.lower_enabled ? header : dimmed_header)
-                .copyTo(backend->page(cv::Rect(1102, 392, header.cols, header.rows)));
+                .copyTo(backend->page(cv::Rect(1102, three_rows ? 465 : 392, header.cols, header.rows)));
             if (scenario.red_cost) {
-                cv::putText(backend->page, "2", { 990, 306 }, cv::FONT_HERSHEY_SIMPLEX, 0.8, { 20, 20, 180 }, 2);
+                cv::putText(
+                    backend->page,
+                    "2",
+                    { 990, three_rows ? 234 : 306 },
+                    cv::FONT_HERSHEY_SIMPLEX,
+                    0.8,
+                    { 20, 20, 180 },
+                    2);
             }
             if (scenario.has_leave) {
-                leave.copyTo(backend->page(cv::Rect(1150, 405, leave.cols, leave.rows)));
+                const int default_leave_y = three_rows ? 478 : 405;
+                const int y = scenario.leave_y > 0 ? scenario.leave_y : default_leave_y;
+                leave.copyTo(backend->page(cv::Rect(1150, y, leave.cols, leave.rows)));
+            }
+            backend->confirmation_rect.y = 190;
+            if (three_rows) {
+                backend->confirmation_rect.y = scenario.choice == 3 ? 428 : 138;
+            }
+            if (scenario.wrong_confirmation) {
+                backend->confirmation_rect.y = 283;
             }
             backend->pressed = backend->page.clone();
             button.copyTo(backend->pressed(backend->confirmation_rect));
             process_errors = 0;
             const bool result = task.run();
-            const bool expected = scenario.choice != 0;
-            const bool passed = result == expected && backend->options == int(expected) + scenario.missed_options &&
+            const bool selects = scenario.choice != 0;
+            const bool expected = selects && !scenario.wrong_confirmation && scenario.fault != Fault::DirectTransition;
+            const bool passed = result == expected && backend->options == int(selects) + scenario.missed_options &&
                                 backend->confirms == int(expected) && backend->followups == int(expected) &&
                                 backend->unexpected == 0 && process_errors == int(!expected);
-            std::cout << "Phantom KR cost choice=" << scenario.choice << " retry=" << scenario.missed_options
-                      << " pass=" << passed << std::endl;
+            std::cout << "Phantom KR cost rows=" << scenario.rows << " choice=" << scenario.choice
+                      << " retry=" << scenario.missed_options << " pass=" << passed << std::endl;
             failures += !passed;
         }
     }

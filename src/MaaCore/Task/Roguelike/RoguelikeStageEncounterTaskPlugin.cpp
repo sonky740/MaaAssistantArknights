@@ -155,7 +155,8 @@ asst::TaskPtr recognize_fixed_layout(
     return result;
 }
 
-std::optional<std::pair<asst::Rect, asst::Rect>> find_phantom_encounter_headers(const cv::Mat& image)
+std::optional<std::pair<asst::Rect, asst::Rect>>
+    find_phantom_encounter_headers(const cv::Mat& image, size_t option_num = 2)
 {
     const auto header = asst::Task.get<asst::MatchTaskInfo>(PhantomLayoutHeader);
     if (!header) {
@@ -164,35 +165,37 @@ std::optional<std::pair<asst::Rect, asst::Rect>> find_phantom_encounter_headers(
     asst::MultiMatcher matcher(image);
     matcher.set_task_info(header);
     auto matches = matcher.analyze();
-    if (!matches || matches->size() != 2) {
+    if (!matches || matches->size() != option_num) {
         return std::nullopt;
     }
     std::ranges::sort(*matches, {}, [](const auto& match) { return match.rect.y; });
-    const auto& upper = matches->front().rect;
-    const auto& lower = matches->back().rect;
-    const auto upper_row = asst::Task.get("Phantom@Roguelike@OptionChoose2-1")->specific_rect;
-    const auto lower_row = asst::Task.get("Phantom@Roguelike@OptionChoose2-2")->specific_rect;
-    if (!in_option_row(upper.y + header->rect_move.y, upper_row) ||
-        !in_option_row(lower.y + header->rect_move.y, lower_row)) {
-        return std::nullopt;
+    const auto prefix = "Phantom@Roguelike@OptionChoose" + std::to_string(option_num) + "-";
+    // The third header is farther above its click rectangle in the KR three-row layout.
+    const int anchor_offset = header->rect_move.y + (option_num == 3 ? 10 : 0);
+    for (size_t i = 0; i < option_num; ++i) {
+        const auto row = asst::Task.get(prefix + std::to_string(i + 1));
+        if (!row || !in_option_row(matches->at(i).rect.y + anchor_offset, row->specific_rect)) {
+            return std::nullopt;
+        }
     }
-    return std::pair { upper, lower };
+    return std::pair { matches->front().rect, matches->back().rect };
 }
 
-std::optional<size_t> choose_phantom_encounter_option(const cv::Mat& image)
+std::optional<size_t> choose_phantom_encounter_option(const cv::Mat& image, size_t option_num)
 {
-    const auto headers = find_phantom_encounter_headers(image);
+    const auto headers = find_phantom_encounter_headers(image, option_num);
     const auto leave_task = asst::Task.get<asst::MatchTaskInfo>(PhantomLayoutLeave);
     if (!headers || !leave_task) {
         return std::nullopt;
     }
     const auto& [upper, lower] = *headers;
 
-    const auto cost = asst::make_roi(image, asst::Rect { 940, 280, 200, 41 });
+    const bool three_rows = option_num == 3;
+    const auto cost = asst::make_roi(image, asst::Rect { 940, three_rows ? 208 : 280, 200, 41 });
     const auto red_cost_pixels = std::count_if(cost.begin<cv::Vec3b>(), cost.end<cv::Vec3b>(), [](const auto& pixel) {
         return pixel[2] > 95 && pixel[2] - pixel[1] > 45 && pixel[2] - pixel[0] > 45;
     });
-    const bool cost_unavailable = red_cost_pixels >= 20;
+    const bool has_red_cost = red_cost_pixels >= 20;
 
     // Normalized template scores alone cannot tell a dimmed option from an enabled one.
     const auto brightness = [&](const asst::Rect& rect) {
@@ -202,21 +205,26 @@ std::optional<size_t> choose_phantom_encounter_option(const cv::Mat& image)
     constexpr double MinEnabledBrightness = 70;
     const auto upper_brightness = brightness(upper);
     if (upper_brightness >= MinEnabledBrightness) {
-        return cost_unavailable ? std::nullopt : std::optional<size_t> { 1 };
+        // This encounter marks its permanent maximum-hope cost red even on enabled rows.
+        return has_red_cost && !three_rows ? std::nullopt : std::optional<size_t> { 1 };
     }
     const auto lower_brightness = brightness(lower);
-    if (!cost_unavailable || lower_brightness < MinEnabledBrightness || 2 * upper_brightness >= lower_brightness) {
+    if (!has_red_cost || lower_brightness < MinEnabledBrightness || 2 * upper_brightness >= lower_brightness) {
         return std::nullopt;
     }
     asst::Matcher leave(image);
     leave.set_task_info(leave_task);
-    leave.set_roi({ 1100, 395, 180, 90 });
+    leave.set_roi({ 1100, three_rows ? lower.y + lower.height : 395, 180, 90 });
     const auto exit = leave.analyze();
-    const auto lower_row = asst::Task.get("Phantom@Roguelike@OptionChoose2-2")->specific_rect;
-    if (!exit || !in_option_row(exit->rect.y + exit->rect.height / 2, lower_row)) {
+    if (!exit) {
         return std::nullopt;
     }
-    return 2;
+    if (!three_rows && !in_option_row(
+                           exit->rect.y + exit->rect.height / 2,
+                           asst::Task.get("Phantom@Roguelike@OptionChoose2-2")->specific_rect)) {
+        return std::nullopt;
+    }
+    return option_num;
 }
 
 struct BanquetPage
@@ -332,10 +340,14 @@ bool asst::RoguelikeStageEncounterTaskPlugin::_run()
 
     std::string current_event_name = result_vec.front().text;
     m_reported_event_name.clear();
+    if (theme != RoguelikeTheme::Phantom || current_event_name != "鼠胆神偷" ||
+        !Task.is_explicit_task(PhantomLayoutHeader) || !Task.is_explicit_task(PhantomLayoutLeave)) {
+        image.release();
+    }
 
     // 处理主事件及其链式 next_event
     while (!current_event_name.empty() && !need_exit()) {
-        auto next = handle_single_event(current_event_name);
+        auto next = handle_single_event(current_event_name, std::exchange(image, cv::Mat {}));
         if (!next) {
             break;
         }
@@ -345,7 +357,8 @@ bool asst::RoguelikeStageEncounterTaskPlugin::_run()
     return true;
 }
 
-std::optional<std::string> asst::RoguelikeStageEncounterTaskPlugin::handle_single_event(const std::string& event_name)
+std::optional<std::string>
+    asst::RoguelikeStageEncounterTaskPlugin::handle_single_event(const std::string& event_name, cv::Mat image)
 {
     const std::string& theme = m_config->get_theme();
     const RoguelikeMode& mode = m_config->get_mode();
@@ -362,7 +375,9 @@ std::optional<std::string> asst::RoguelikeStageEncounterTaskPlugin::handle_singl
 
     const auto& event = it->second;
 
-    cv::Mat image = capture_encounter_image();
+    if (image.empty()) {
+        image = capture_encounter_image();
+    }
     if (image.empty()) {
         return std::nullopt;
     }
@@ -384,11 +399,12 @@ std::optional<std::string> asst::RoguelikeStageEncounterTaskPlugin::handle_singl
     }
 
     size_t choose_option = process_task(event, special_val);
-    const bool verify_phantom_leave =
-        theme == RoguelikeTheme::Phantom && event.leave_if_disabled && event.option_num == 2 && choose_option == 1 &&
-        Task.is_explicit_task(PhantomLayoutHeader) && Task.is_explicit_task(PhantomLayoutLeave);
+    const bool verify_phantom_leave = theme == RoguelikeTheme::Phantom && event.leave_if_disabled &&
+                                      (event.option_num == 2 || event.option_num == 3) && choose_option == 1 &&
+                                      Task.is_explicit_task(PhantomLayoutHeader) &&
+                                      Task.is_explicit_task(PhantomLayoutLeave);
     if (verify_phantom_leave) {
-        const auto choice = choose_phantom_encounter_option(image);
+        const auto choice = choose_phantom_encounter_option(image, event.option_num);
         if (!choice) {
             if (auto* task = dynamic_cast<ProcessTask*>(m_task_ptr); task && !need_exit()) {
                 task->request_failure();
@@ -947,6 +963,8 @@ bool asst::RoguelikeStageEncounterTaskPlugin::select_option_with_confirmation(
     const auto confirm_task = Task.get(m_config->get_theme() + "@Roguelike@StageEncounterLeaveConfirm");
     const std::string& option_name = fixed_option ? fixed_option->name : m_option_list[index].text;
     const bool verify_phantom_banquet = fixed_event && fixed_event->name == PhantomBanquet;
+    const bool verify_three_rows = fixed_event && fixed_event->leave_if_disabled && fixed_event->option_num == 3;
+    const bool require_row_confirmation = verify_phantom_banquet || verify_three_rows;
     cv::Mat fixed_option_image;
     bool had_hp = false;
     auto next_click = Clock::time_point {};
@@ -985,8 +1003,8 @@ bool asst::RoguelikeStageEncounterTaskPlugin::select_option_with_confirmation(
             }
         }
 
-        // A collection popup hides HP too. Banquet is complete only after its confirmation.
-        if (fixed_option && !verify_phantom_banquet && !confirmation && (option_clicks == 0 || had_hp)) {
+        // An overlay can hide HP without confirming the choice.
+        if (fixed_option && !require_row_confirmation && !confirmation && (option_clicks == 0 || had_hp)) {
             Matcher hp_flag(image);
             hp_flag.set_task_info("Roguelike@HpFlag");
             had_hp = hp_flag.analyze().has_value();
@@ -995,9 +1013,16 @@ bool asst::RoguelikeStageEncounterTaskPlugin::select_option_with_confirmation(
             }
         }
         if (confirmation) {
-            if (verify_phantom_banquet &&
-                !in_option_row(confirmation->rect.y + confirmation->rect.height / 2, fixed_option->specific_rect)) {
-                return stop_selection(image, "Phantom Banquet confirmation is outside the selected row");
+            if (require_row_confirmation) {
+                auto row = fixed_option->specific_rect;
+                if (verify_three_rows) {
+                    // The three-row confirmation can sit above the fixed click rectangle.
+                    row.y -= 20;
+                    row.height += 20;
+                }
+                if (!in_option_row(confirmation->rect.y + confirmation->rect.height / 2, row)) {
+                    return stop_selection(image, "Phantom confirmation is outside the selected row");
+                }
             }
             if (confirmation_clicks == 0 || observed_at >= next_click) {
                 // 最后一次点击也先观察完整一轮，确认提前消失时仍按成功处理。
@@ -1026,7 +1051,7 @@ bool asst::RoguelikeStageEncounterTaskPlugin::select_option_with_confirmation(
                 }
                 else {
                     if (fixed_event && fixed_event->leave_if_disabled) {
-                        if (choose_phantom_encounter_option(image) != index + 1) {
+                        if (choose_phantom_encounter_option(image, fixed_event->option_num) != index + 1) {
                             return stop_selection(image, "Phantom encounter choice changed");
                         }
                     }

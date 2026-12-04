@@ -237,7 +237,8 @@
         {
             "name": "鼠胆神偷",
             "option_num": 3,
-            "choose": 1
+            "choose": 1,
+            "leave_if_disabled": true
         },
         {
             "name": "历史馈赠",

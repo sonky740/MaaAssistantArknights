@@ -35,7 +35,7 @@ public:
 protected:
     virtual bool _run() override;
 
-    std::optional<std::string> handle_single_event(const std::string& event_name);
+    std::optional<std::string> handle_single_event(const std::string& event_name, cv::Mat image = {});
     static bool satisfies_condition(const Config::ChoiceRequire& requirement, int special_val);
     static size_t process_task(const Config::RoguelikeEvent& event, int special_val);
     int hp(const cv::Mat& image) const;
