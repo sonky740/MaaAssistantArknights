@@ -72,6 +72,16 @@ mkdir -p "$scratch/auth"
 "$scratch/encounter_fallback_replay" "$scratch/auth" "$PWD" "$PWD/resource/global/YoStarKR" JieGarden "$auth_png"
 ```
 
+### Post-battle recheck limit
+
+Pass a private capture of the Korean data synchronization notice. The controller starts with the normal post-battle candidates and preserves the 20-observation limit. It checks the real task-chain callbacks when the notice persists, when a recognized victory or authentication screen appears after the limit, and when Phantom reaches its configured start count. Every case expects zero inputs.
+
+```sh
+mkdir -p "$scratch/recheck"
+"$scratch/encounter_fallback_replay" "$scratch/recheck" "$PWD" "$PWD/resource/global/YoStarKR" \
+    Phantom recheck "$sync_png"
+```
+
 ## Native operator progression replay on macOS arm64
 
 With the same Debug build, run `sh tests/run_oper_progress_level_replay.sh`. The fixture checks plan validation, strict inspection, level-dial movement and skill rank confirmation using a local controller. To exercise both level number regions on a captured level-selection screen, pass its path and the displayed target, for example `sh tests/run_oper_progress_level_replay.sh "$dial_png" 60`. The test loads the Korean resource overlay.

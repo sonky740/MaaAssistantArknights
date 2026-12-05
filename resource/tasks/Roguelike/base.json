@@ -1692,6 +1692,7 @@
         "algorithm": "JustReturn",
         "postDelay": 5000,
         "maxTimes": 20,
+        "exceededNext": ["Roguelike@StartAction#next ^ #self"],
         "next": ["Roguelike@StartAction#next"]
     },
     "Roguelike@StartExplore": {

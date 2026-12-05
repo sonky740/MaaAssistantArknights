@@ -7,7 +7,10 @@
 #include "Task/ProcessTask.h"
 #include "Task/Roguelike/JieGarden/RoguelikeCoppersTaskPlugin.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <iostream>
+#include <mutex>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <optional>
@@ -90,15 +93,150 @@ cv::Mat make_page(const std::string& node, const std::string& label = {}, int sh
     cv::putText(frame, label, { 825, y + button.rows / 2 + 9 }, cv::FONT_HERSHEY_SIMPLEX, 0.8, { 255, 255, 255 }, 2);
     return frame;
 }
+
+struct ChainResult
+{
+    static void receive(AsstMsgId id, const char* payload, void* context)
+    {
+        auto& result = *static_cast<ChainResult*>(context);
+        std::lock_guard lock(result.mutex);
+        const auto message = static_cast<asst::AsstMsg>(id);
+        if (message == asst::AsstMsg::TaskChainCompleted || message == asst::AsstMsg::TaskChainError) {
+            result.chain = message;
+        }
+        else if (message == asst::AsstMsg::AllTasksCompleted) {
+            result.finished = true;
+            result.changed.notify_one();
+        }
+        else if (
+            message == asst::AsstMsg::SubTaskExtraInfo || message == asst::AsstMsg::SubTaskError ||
+            message == asst::AsstMsg::SubTaskCompleted) {
+            if (const auto detail = json::parse(payload)) {
+                const auto what = detail->get("what", std::string());
+                const auto task = detail->get("details", "task", std::string());
+                result.recheck_limits += what == "ExceededLimit" && task == "StartActionReCheck" &&
+                                         detail->get("details", "exec_times", 0) == 20;
+                result.auth_failures += what == "RoguelikeAuthenticationFailed";
+                result.victories += message == asst::AsstMsg::SubTaskCompleted && task == "MissionCompletedFlag";
+            }
+        }
+    }
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::optional<asst::AsstMsg> chain;
+    bool finished = false;
+    int recheck_limits = 0;
+    int auth_failures = 0;
+    int victories = 0;
+};
+
+bool replay_recheck(const std::string& theme, const cv::Mat& sync)
+{
+    using asst::AsstMsg;
+    const std::string prefix = theme + "@Roguelike@";
+    const auto recheck = prefix + "StartActionReCheck";
+    const auto start_action = asst::Task.get(prefix + "StartAction");
+    const auto recheck_task = asst::Task.get(recheck);
+    auto remaining = start_action->next;
+    std::erase(remaining, recheck);
+    if (!recheck_task->exceeded_next.empty() && recheck_task->exceeded_next != remaining) {
+        std::cerr << "Unexpected final recheck targets for " << theme << '\n';
+        return false;
+    }
+    const auto mission = prefix + "MissionCompletedFlag";
+    const auto start_explore = prefix + "StartExplore";
+
+    struct Replay
+    {
+        const char* name;
+        std::vector<cv::Mat> frames;
+        AsstMsg expected;
+        int limits;
+        int auth_failures;
+        int victories = 0;
+        bool starts_limit = false;
+    };
+
+    std::vector late_victory(21, sync);
+    late_victory.push_back(make_page(mission));
+    const auto authentication = make_page("RoguelikeAuthenticationFailed");
+    std::vector late_authentication(21, sync);
+    late_authentication.push_back(authentication);
+    std::vector cases {
+        Replay { "sync-persists", { sync }, AsstMsg::TaskChainError, 1, 0 },
+        Replay { "victory-after-limit", std::move(late_victory), AsstMsg::TaskChainCompleted, 1, 0, 1 },
+        Replay { "authentication", { authentication }, AsstMsg::TaskChainError, 0, 1 },
+        Replay { "authentication-after-limit", std::move(late_authentication), AsstMsg::TaskChainError, 1, 1 },
+    };
+    if (theme == "Phantom") {
+        cases.push_back(
+            { "starts-count-limit", { make_page(start_explore) }, AsstMsg::TaskChainCompleted, 0, 0, 0, true });
+    }
+    bool success = true;
+    for (auto& replay : cases) {
+        ChainResult result;
+        asst::Assistant assistant(ChainResult::receive, &result);
+        const auto backend = std::make_shared<FrameController>();
+        backend->advance_on_capture = true;
+        backend->frames = std::move(replay.frames);
+        assistant.ctrler()->m_controller = backend;
+        assistant.ctrler()->m_scale_proxy =
+            std::make_shared<asst::ControlScaleProxy>(backend, asst::ControllerType::Adb, nullptr);
+        const auto params = json::object { { "theme", theme }, { "mode", 0 }, { "starts_count", 1 } };
+        if (!assistant.append_task("Roguelike", params.to_string())) {
+            return false;
+        }
+        const auto roguelike = std::static_pointer_cast<asst::RoguelikeTask>(assistant.m_tasks_list.front().second);
+        roguelike->m_blackflow_map_source_ptr.reset();
+        auto& process = *roguelike->m_roguelike_task_ptr;
+        process.set_tasks(replay.starts_limit ? asst::TaskList { start_explore } : start_action->next)
+            .set_post_delay(recheck, 0)
+            .set_task_delay(0)
+            .set_retry_times(0);
+        if (!process.override_next(mission, {})) {
+            return false;
+        }
+        if (replay.starts_limit) {
+            process.m_exec_times[start_explore] = 1;
+        }
+        if (!assistant.start(true)) {
+            return false;
+        }
+        std::unique_lock lock(result.mutex);
+        if (!result.changed.wait_for(lock, std::chrono::seconds(30), [&] { return result.finished; })) {
+            std::cerr << "Timed out: " << theme << ' ' << replay.name << '\n';
+            return false;
+        }
+        const bool passed = result.chain == replay.expected && result.recheck_limits == replay.limits &&
+                            result.auth_failures == replay.auth_failures && result.victories == replay.victories &&
+                            backend->clicks == 0;
+        std::cout << "Recheck " << theme << ' ' << replay.name
+                  << " chain=" << (result.chain ? static_cast<int>(*result.chain) : -1)
+                  << " limits=" << result.recheck_limits << " auth=" << result.auth_failures
+                  << " victories=" << result.victories << " clicks=" << backend->clicks << " pass=" << passed
+                  << std::endl;
+        success &= passed;
+    }
+    return success;
+}
 }
 
 int main(int argc, char** argv)
 {
-    if ((argc != 5 && argc != 6) || !AsstSetUserDir(argv[1]) || !AsstLoadResource(argv[2]) ||
+    if ((argc != 5 && argc != 6 && argc != 7) || !AsstSetUserDir(argv[1]) || !AsstLoadResource(argv[2]) ||
         !AsstLoadResource(argv[3])) {
         return 2;
     }
     const std::string theme = argv[4], prefix = theme + "@Roguelike@";
+    if (argc == 7) {
+        auto sync = cv::imread(argv[6]);
+        if (std::string_view(argv[5]) != "recheck" || sync.empty()) {
+            return 2;
+        }
+        cv::resize(sync, sync, { 1280, 720 }, 0, 0, cv::INTER_AREA);
+        return replay_recheck(theme, sync) ? 0 : 1;
+    }
     asst::Assistant assistant;
     const auto backend = std::make_shared<FrameController>();
     assistant.ctrler()->m_controller = backend;
