@@ -34,6 +34,12 @@
     "Phantom@Roguelike@StageEncounterOptionUnknown": {
         "templThreshold": 0.95
     },
+    "Phantom@Roguelike@SelfBindingStageTitle": {
+        "algorithm": "OcrDetect",
+        "roi": [879, 168, 265, 46],
+        "text": ["자승자박"],
+        "fullMatch": true
+    },
     "Phantom@Roguelike@StrategyChange_mode0": {
         "ocrReplace": [
             [" ", ""],

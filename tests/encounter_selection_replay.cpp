@@ -2,6 +2,7 @@
 #include "AsstCaller.h"
 #include "Config/Roguelike/RoguelikeStageEncounterConfig.h"
 #include "Config/TaskData.h"
+#include "Config/TemplResource.h"
 #include "Controller/Controller.h"
 #include "Task/Roguelike/BlackFlow/BlackFlowSession.h"
 #include "Task/Roguelike/RoguelikeStageEncounterTaskPlugin.h"
@@ -114,6 +115,7 @@ public:
         showing_confirmation = false;
         showing_collection_detail = false;
         collection_closes = 0;
+        battle_enters = 0;
         options = confirms = followups = unexpected = frames_after_click = 0;
         previous_options = previous_confirms = 0;
     }
@@ -135,6 +137,15 @@ public:
                                            (options > 0 && current.fault == Fault::CollectionDetailReopened));
         if (showing_collection_detail) {
             collection_detail.copyTo(image);
+            return true;
+        }
+        if (intro_frames > 0 && options == 0) {
+            --intro_frames;
+            intro_page.copyTo(image);
+            return true;
+        }
+        if (confirms > 0 && !after_confirmation.empty()) {
+            after_confirmation.copyTo(image);
             return true;
         }
         // A confirmation can first appear on a later screenshot after the last allowed click.
@@ -180,6 +191,10 @@ public:
             }
             ++confirms;
             return confirms - previous_confirms <= 2 && current.fault != Fault::ConfirmationFailed;
+        }
+        if (battle_entry_rect.contains(p)) {
+            ++battle_enters;
+            return true;
         }
         if (option_rect.contains(p)) {
             ++options;
@@ -233,12 +248,13 @@ public:
     asst::RoguelikeEncounterOptionAnalyzer::Option option;
     bool saw_failed_reconnect = false;
     int options = 0, confirms = 0, followups = 0, unexpected = 0;
-    int collection_closes = 0;
+    int collection_closes = 0, battle_enters = 0;
 
 private:
     const std::string uuid = "offline";
-    cv::Mat page, pressed, other_page, dialogue, collection_detail, first_capture;
-    cv::Rect option_rect, confirmation_rect;
+    cv::Mat page, pressed, other_page, dialogue, collection_detail, first_capture, intro_page, after_confirmation;
+    int intro_frames = 0;
+    cv::Rect option_rect, confirmation_rect, battle_entry_rect;
     Scenario current {};
     bool showing_confirmation = false;
     bool showing_collection_detail = false;
@@ -301,9 +317,11 @@ int main(int argc, char** argv)
     assistant.ctrler()->m_scale_proxy =
         std::make_shared<asst::ControlScaleProxy>(backend, asst::ControllerType::Adb, nullptr);
     int process_errors = 0;
+    int auth_errors = 0;
     auto cb = [&](asst::AsstMsg msg, const json::value& detail, asst::Assistant*) {
         if (msg == asst::AsstMsg::SubTaskError && detail.get("subtask", std::string()) == "ProcessTask") {
             ++process_errors;
+            auth_errors += detail.get("what", std::string()) == "RoguelikeAuthenticationFailed";
         }
     };
     asst::ProcessTask task(cb, &assistant, "Roguelike");
@@ -319,6 +337,96 @@ int main(int argc, char** argv)
         return 2;
     }
     task.set_tasks({ trigger }).set_task_delay(0);
+    if (argc == 8 && std::string_view(argv[7]) == "self-binding") {
+        const auto battle = cv::imread(argv[6]);
+        if (theme != "Phantom" || battle.size() != cv::Size(1280, 720)) {
+            return 2;
+        }
+        plugin->event = "别打扰他们-战斗";
+        const auto combat = asst::Task.get("Phantom@Roguelike@StageCombatOpsEnter");
+        const auto emergency = asst::Task.get("Phantom@Roguelike@StageEmergencyOpsEnter");
+        const auto trigger_task = asst::Task.get(trigger);
+        auto choice = backend->page.clone();
+        auto& templates = asst::TemplResource::get_instance();
+        const auto header = templates.get_templ("Phantom@Roguelike@StageEncounterOptionUnknown.png");
+        const auto reward = templates.get_templ("Phantom@Roguelike@StageEncounterFixedLayoutReward.png");
+        const auto auth_title = templates.get_templ("RoguelikeAuthenticationFailed.png");
+        if (header.empty() || reward.empty() || auth_title.empty()) {
+            return 2;
+        }
+        header.copyTo(choice(cv::Rect(1102, 320, header.cols, header.rows)));
+        reward.copyTo(choice(cv::Rect(1168, 343, reward.cols, reward.rows)));
+        cv::Mat auth = cv::Mat::zeros(battle.size(), battle.type());
+        auth_title.copyTo(auth(cv::Rect(390, 310, auth_title.cols, auth_title.rows)));
+        task.set_terminal_screen("RoguelikeAuthenticationFailed");
+        const auto select = asst::Task.get("Phantom@Roguelike@OptionChoose1-1")->specific_rect;
+        backend->option_rect = { select.x, select.y, select.width, select.height };
+        backend->confirmation_rect.y = select.y + (select.height - button.rows) / 2;
+        backend->battle_entry_rect = { 1087, 424, 123, 121 };
+        const cv::Rect title(879, 168, 265, 46);
+        auto missing_title = battle.clone();
+        missing_title(title).setTo(cv::Scalar::all(12));
+        auto title_only = choice.clone();
+        battle(title).copyTo(title_only(title));
+        auto late_entry = battle.clone();
+        late_entry(backend->battle_entry_rect).setTo(cv::Scalar::all(12));
+
+        struct Case
+        {
+            std::string_view name;
+            cv::Mat first;
+            Fault fault;
+            bool selects;
+            bool enters;
+            bool success;
+            int options;
+            cv::Mat intro;
+            cv::Mat transition;
+            int intro_count = 3;
+            bool authentication = false;
+        };
+
+        const Case cases[] {
+            { "original", battle, Fault::None, false, true, true, 0 },
+            { "missing-title", missing_title, Fault::None, false, false, false, 0 },
+            { "one-row", choice, Fault::None, true, true, true, 1 },
+            { "title-without-entry", title_only, Fault::None, true, true, true, 1 },
+            { "transition-after-option", choice, Fault::ChangedPage, false, true, true, 1 },
+            { "entry-before-title", battle, Fault::None, false, true, true, 0, missing_title },
+            { "title-before-entry", battle, Fault::None, false, true, true, 0, late_entry },
+            { "auth-after-option", choice, Fault::ChangedPage, false, false, false, 1, {}, auth, 0, true },
+            { "auth-before-input", auth, Fault::None, false, false, false, 0, choice, {}, 1, true },
+        };
+        int failures = 0;
+        for (const auto& scenario : cases) {
+            const auto next = scenario.enters ? trigger_task->next : asst::TaskList { followup };
+            if (!task.override_next(trigger, next) || !task.override_next(combat->name, {}) ||
+                !task.override_next(emergency->name, {})) {
+                return 2;
+            }
+            backend->reset({ scenario.selects ? 0 : 2, 0, scenario.fault });
+            backend->page = scenario.first;
+            backend->other_page = scenario.transition.empty() ? battle : scenario.transition;
+            backend->intro_page = scenario.intro;
+            backend->intro_frames = scenario.intro.empty() ? 0 : scenario.intro_count;
+            backend->after_confirmation = scenario.selects ? battle : cv::Mat {};
+            backend->pressed = scenario.first.clone();
+            button.copyTo(backend->pressed(backend->confirmation_rect));
+            process_errors = 0;
+            auth_errors = 0;
+            const bool result = task.run();
+            const bool passed = result == scenario.success && backend->options == scenario.options &&
+                                backend->confirms == int(scenario.selects) && backend->followups == 0 &&
+                                backend->battle_enters == int(scenario.enters) && backend->unexpected == 0 &&
+                                process_errors == int(!scenario.success) && auth_errors == int(scenario.authentication);
+            std::cout << "Selection Self Binding " << scenario.name << " options=" << backend->options
+                      << " confirms=" << backend->confirms << " entries=" << backend->battle_enters
+                      << " followups=" << backend->followups << " errors=" << process_errors << " auth=" << auth_errors
+                      << " pass=" << passed << std::endl;
+            failures += !passed;
+        }
+        return failures != 0;
+    }
     if (argc == 8) {
         const auto choice_page = cv::imread(argv[6]);
         const auto detail_page = cv::imread(argv[7]);
