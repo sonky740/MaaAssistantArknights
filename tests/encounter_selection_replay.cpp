@@ -810,6 +810,20 @@ int main(int argc, char** argv)
         return passed ? 0 : 1;
     }
     int failures = 0;
+    if (theme == "Mizuki") {
+        plugin->event = "为了生存";
+        const auto original_rect = backend->option_rect;
+        // The recorded opening only accepts the centered row, even though a later page has two choices.
+        backend->option_rect = cv::Rect(1175, 335, 100, 60);
+        backend->reset({ 0, 0 });
+        const bool result = task.run();
+        const bool passed = result && backend->options == 1 && backend->confirms == 1 && backend->followups == 1 &&
+                            backend->unexpected == 0 && process_errors == 0;
+        std::cout << "Mizuki For Survival opening: single centered option pass=" << passed << std::endl;
+        failures += !passed;
+        backend->option_rect = original_rect;
+        plugin->event = fixed_events.at(theme);
+    }
     if (theme == asst::RoguelikeTheme::Sami) {
         const auto& event = asst::RoguelikeStageEncounter.get_events(theme, config->get_mode()).at("随到随取");
         const auto at_threshold = SelectionPlugin::process_task(event, 3);

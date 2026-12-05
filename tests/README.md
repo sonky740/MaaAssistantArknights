@@ -27,6 +27,8 @@ kr="$PWD/resource/global/YoStarKR"
 button="$kr/resource/template/Roguelike/Sami/Sami@Roguelike@StageEncounterLeaveConfirm.png"
 "$scratch/encounter_selection_replay" "$scratch/capture" "$PWD" "$kr" Sami "$button" "$frame" 鲍勃杂货店 3 2
 "$scratch/encounter_selection_replay" "$scratch/capture" "$PWD" "$kr" Sami "$button" "$frame" 鲍勃杂货店 3 3 blocked
+button="$kr/resource/template/Roguelike/Mizuki/Mizuki@Roguelike@StageEncounterLeaveConfirm.png"
+"$scratch/encounter_selection_replay" "$scratch/capture" "$PWD" "$kr" Mizuki "$button" "$mizuki_for_survival_opening" 为了生存 1 1
 ```
 
 ### Korean Phantom Banquet
