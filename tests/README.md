@@ -29,6 +29,30 @@ button="$kr/resource/template/Roguelike/Sami/Sami@Roguelike@StageEncounterLeaveC
 "$scratch/encounter_selection_replay" "$scratch/capture" "$PWD" "$kr" Sami "$button" "$frame" 鲍勃杂货店 3 3 blocked
 ```
 
+### Korean Phantom Banquet
+
+Pass three private 1280×720 captures in this order. Use the two choices, the open collection detail, and the Banquet introduction after closing that detail. The controller repeats the introduction to simulate delayed choices and a timeout. It also checks a result marker and a partial row after closing the detail.
+
+```sh
+mkdir -p "$scratch/banquet"
+kr="$PWD/resource/global/YoStarKR"
+button="$kr/resource/template/Roguelike/Phantom/Phantom@Roguelike@StageEncounterLeaveConfirm.png"
+"$scratch/encounter_selection_replay" "$scratch/banquet" "$PWD" "$kr" Phantom "$button" \
+  "$choices_png" "$collection_detail_png" "$intro_png"
+```
+
+### Korean Phantom collection detail recovery
+
+Pass a private 1280×720 capture with the encounter title in its settled position, followed by a capture with the collection detail open. The replay keeps the title and reconstructs the option markers. Use `camp` for `扎营` and `duck-lead` for `鸭爵主演？`.
+
+```sh
+mkdir -p "$scratch/detail"
+kr="$PWD/resource/global/YoStarKR"
+button="$kr/resource/template/Roguelike/Phantom/Phantom@Roguelike@StageEncounterLeaveConfirm.png"
+"$scratch/encounter_selection_replay" "$scratch/detail" "$PWD" "$kr" Phantom "$button" \
+  "$settled_title_png" "$collection_detail_png" camp
+```
+
 ### Korean Sami settlement
 
 Pass private captures of the first page, the loading result, the completed result, the expedition record popup, and the Sami start screen. Pass the score and experience text from the completed result. Append `win` for a successful expedition. The replay expects one advance from the first page and no input on the other screens.

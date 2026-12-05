@@ -68,9 +68,14 @@ private:
         size_t index,
         const TaskPtr& fixed_option = nullptr,
         cv::Mat first_image = {},
-        const Config::RoguelikeEvent* fixed_event = nullptr);
+        const Config::RoguelikeEvent* fixed_event = nullptr,
+        bool recovered_fixed_layout = false);
     bool click_analyzed_option(size_t index);
-    bool prepare_phantom_banquet(cv::Mat& image);
+    bool prepare_phantom_encounter(
+        cv::Mat& image,
+        const Config::RoguelikeEvent& event,
+        size_t choice,
+        const Rect* pending_row = nullptr);
     cv::Mat capture_encounter_image();
     cv::Mat get_event_image();
     void report_selected_option(
